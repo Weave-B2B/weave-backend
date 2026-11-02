@@ -1,6 +1,7 @@
 package com.weave.scope.repository;
 
 import com.weave.changerequest.facade.ChangeRequestFacade;
+import com.weave.common.facade.CommonFacade;
 import com.weave.scope.dto.ScopeStatus;
 import com.weave.scope.dto.ScopeSummary;
 import com.weave.scope.dto.ScopeSummaryQuery;
@@ -53,6 +54,9 @@ class ScopeSummaryPersistenceTest {
     // ScopeFacade → JudgmentService가 B Facade를 필요로 한다 (이 테스트에서는 호출하지 않음)
     @MockitoBean
     private ChangeRequestFacade changeRequestFacade;
+
+    @MockitoBean
+    private CommonFacade commonFacade;
 
     private final OffsetDateTime now = OffsetDateTime.now(ZoneOffset.UTC).truncatedTo(ChronoUnit.MICROS);
 

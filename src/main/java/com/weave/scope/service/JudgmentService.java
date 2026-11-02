@@ -1,8 +1,13 @@
 package com.weave.scope.service;
 
 import com.weave.changerequest.dto.ReviewItemsResponse;
+import com.weave.changerequest.dto.RequestItemContext;
 import com.weave.changerequest.facade.ChangeRequestFacade;
+import com.weave.common.dto.AuditRecord;
+import com.weave.common.facade.CommonFacade;
 import com.weave.global.exception.BusinessException;
+import com.weave.project.dto.ProjectMembershipContext;
+import com.weave.project.facade.ProjectFacade;
 import com.weave.scope.dto.ConfirmedJudgmentView;
 import com.weave.scope.dto.CreateJudgmentRequest;
 import com.weave.scope.dto.JudgmentHistoryResponse;
@@ -31,7 +36,7 @@ import java.util.stream.Collectors;
 /**
  * C-09: 범위 판단 확정, C-10: 범위 판단 이력 조회, ScopeFacade.getConfirmedJudgments: 검토 버전의 항목별 현재 판단 (E)
  *
- * G의 프로젝트 접근 권한·감사 기록, B의 요청 항목 확인은 Facade 연동 후 추가한다.
+ * G의 프로젝트 접근·감사와 B의 요청 항목 검증을 facade로 수행한다.
  */
 @Service
 @RequiredArgsConstructor
@@ -42,6 +47,8 @@ public class JudgmentService {
     private final JudgmentEvidenceRepository judgmentEvidenceRepository;
     private final ItemEvidenceRepository itemEvidenceRepository;
     private final ChangeRequestFacade changeRequestFacade;
+    private final CommonFacade commonFacade;
+    private final ProjectFacade projectFacade;
 
     @Transactional
     public JudgmentResponse create(
@@ -50,8 +57,8 @@ public class JudgmentService {
             UUID actorMemberId,
             CreateJudgmentRequest request
     ) {
-        // TODO(G): 경로 프로젝트 접근 권한 확인
-        // TODO(B): 요청 항목 존재·경로 프로젝트 소속 확인 (아니면 404), 검토 버전 동결이면 ScopeErrorCode.REVIEW_VERSION_FROZEN
+        commonFacade.assertProjectAccess(actorMemberId, projectId);
+        assertMutableItemInProject(requestItemId, projectId);
 
         List<UUID> evidenceIds = request.evidenceIds() == null ? List.of() : request.evidenceIds();
         if (new HashSet<>(evidenceIds).size() != evidenceIds.size()) {
@@ -59,6 +66,11 @@ public class JudgmentService {
         }
 
         List<ItemEvidence> evidences = findSelectableEvidences(requestItemId, evidenceIds);
+        PmJudgment previous = pmJudgmentRepository
+                .findByRequestItemIdOrderByJudgedAtDescPmJudgmentIdDesc(requestItemId)
+                .stream()
+                .findFirst()
+                .orElse(null);
 
         PmJudgment judgment = pmJudgmentRepository.save(PmJudgment.create(
                 requestItemId,
@@ -72,7 +84,12 @@ public class JudgmentService {
                 .map(evidence -> JudgmentEvidence.create(judgment, evidence))
                 .toList());
 
-        // TODO(G): 감사 기록
+        commonFacade.recordAudit(new AuditRecord(companyId(projectId), projectId, "PM_JUDGMENT",
+                judgment.getPmJudgmentId(), "STATUS_CHANGE", actorMemberId,
+                previous == null ? Map.of() : Map.of("scopeStatus", previous.getScopeStatus().name()),
+                Map.of("requestItemId", requestItemId.toString(), "scopeStatus", judgment.getScopeStatus().name(),
+                        "evidenceIds", evidenceIds.stream().map(UUID::toString).toList()),
+                request.judgmentReason(), judgment.getJudgedAt()));
 
         return new JudgmentResponse(
                 judgment.getPmJudgmentId(),
@@ -85,9 +102,18 @@ public class JudgmentService {
         );
     }
 
+    public JudgmentHistoryResponse findHistory(UUID projectId, UUID requestItemId, UUID actorMemberId) {
+        commonFacade.assertProjectAccess(actorMemberId, projectId);
+        return findHistoryInProject(projectId, requestItemId);
+    }
+
+    /** Internal/read-model compatibility entry point. HTTP endpoints must use the actor-aware overload. */
     public JudgmentHistoryResponse findHistory(UUID projectId, UUID requestItemId) {
-        // TODO(G): 경로 프로젝트 접근 권한 확인
-        // TODO(B): 요청 항목 존재·경로 프로젝트 소속 확인 (아니면 404)
+        return findHistoryInProject(projectId, requestItemId);
+    }
+
+    private JudgmentHistoryResponse findHistoryInProject(UUID projectId, UUID requestItemId) {
+        assertItemInProject(requestItemId, projectId);
 
         List<PmJudgment> judgments = pmJudgmentRepository.findByRequestItemIdOrderByJudgedAtDescPmJudgmentIdDesc(requestItemId);
         if (judgments.isEmpty()) {
@@ -189,5 +215,24 @@ public class JudgmentService {
         }
 
         return evidences;
+    }
+
+    private RequestItemContext assertMutableItemInProject(UUID requestItemId, UUID projectId) {
+        RequestItemContext context = assertItemInProject(requestItemId, projectId);
+        if (context.frozen()) throw new BusinessException(ScopeErrorCode.REVIEW_VERSION_FROZEN);
+        return context;
+    }
+
+    private RequestItemContext assertItemInProject(UUID requestItemId, UUID projectId) {
+        RequestItemContext context = changeRequestFacade.getRequestItemContext(requestItemId);
+        if (!projectId.equals(context.projectId())) throw new BusinessException(ScopeErrorCode.EVIDENCE_NOT_FOUND);
+        return context;
+    }
+
+    private UUID companyId(UUID projectId) {
+        return projectFacade.findMembershipContext(projectId)
+                .map(ProjectMembershipContext::companyId)
+                .orElseThrow(() -> new BusinessException(com.weave.global.exception.GlobalErrorCode.NOT_FOUND,
+                        "프로젝트를 찾을 수 없습니다."));
     }
 }

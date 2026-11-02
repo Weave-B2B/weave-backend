@@ -1,6 +1,12 @@
 package com.weave.scope.service;
 
+import com.weave.changerequest.dto.RequestItemContext;
+import com.weave.changerequest.facade.ChangeRequestFacade;
+import com.weave.common.facade.CommonFacade;
 import com.weave.global.exception.BusinessException;
+import com.weave.project.dto.ChunkView;
+import com.weave.project.dto.ProjectMembershipContext;
+import com.weave.project.facade.ProjectFacade;
 import com.weave.scope.dto.CreateEvidenceRequest;
 import com.weave.scope.dto.EvidenceDetailResponse;
 import com.weave.scope.dto.EvidenceExclusionResponse;
@@ -24,6 +30,9 @@ import org.springframework.test.util.ReflectionTestUtils;
 import java.time.OffsetDateTime;
 import java.time.ZoneOffset;
 import java.util.Optional;
+import java.util.List;
+import java.util.Map;
+import java.util.Set;
 import java.util.UUID;
 
 import static org.assertj.core.api.Assertions.assertThat;
@@ -45,6 +54,10 @@ class EvidenceServiceTest {
     @Mock
     private ItemEvidenceRepository itemEvidenceRepository;
 
+    @Mock private CommonFacade commonFacade;
+    @Mock private ChangeRequestFacade changeRequestFacade;
+    @Mock private ProjectFacade projectFacade;
+
     @InjectMocks
     private EvidenceService evidenceService;
 
@@ -58,6 +71,14 @@ class EvidenceServiceTest {
             ReflectionTestUtils.setField(evidence, "itemEvidenceId", savedEvidenceId);
             return evidence;
         });
+        UUID baselineId = UUID.randomUUID();
+        lenient().when(changeRequestFacade.getRequestItemContext(REQUEST_ITEM_ID)).thenReturn(
+                new RequestItemContext(REQUEST_ITEM_ID, UUID.randomUUID(), PROJECT_ID, UUID.randomUUID(), baselineId, null));
+        lenient().when(projectFacade.getChunks(List.of(CHUNK_ID))).thenReturn(Map.of(CHUNK_ID,
+                new ChunkView(CHUNK_ID, "리뷰·별점은 최초 범위 제외 인용문", 1, "1.1", 0, 20,
+                        UUID.randomUUID(), 1, UUID.randomUUID(), "기준 문서", "CONTRACT", Set.of(baselineId))));
+        lenient().when(projectFacade.findMembershipContext(PROJECT_ID)).thenReturn(
+                Optional.of(new ProjectMembershipContext(PROJECT_ID, UUID.randomUUID())));
     }
 
     @Test
@@ -85,12 +106,12 @@ class EvidenceServiceTest {
     }
 
     @Test
-    @DisplayName("A 연동 전에는 인용문 위치를 확인하지 못해 locationVerified는 false다")
-    void locationIsNotVerifiedBeforeChunkLookup() {
+    @DisplayName("기준선 소속 청크의 인용문을 검증하면 locationVerified를 true로 저장한다")
+    void locationIsVerifiedAgainstChunk() {
         EvidenceResponse response = evidenceService.create(PROJECT_ID, REQUEST_ITEM_ID, ACTOR_ID,
                 new CreateEvidenceRequest(CHUNK_ID, "인용문", null));
 
-        assertThat(response.locationVerified()).isFalse();
+        assertThat(response.locationVerified()).isTrue();
         assertThat(response.conflictType()).isNull();
     }
 
@@ -163,8 +184,8 @@ class EvidenceServiceTest {
     }
 
     @Test
-    @DisplayName("근거 상세를 조회하면 근거 정보를 돌려주고, A 연동 전이라 인용 위치는 null이다")
-    void findDetailReturnsEvidenceWithoutSource() {
+    @DisplayName("근거 상세를 조회하면 A 청크의 인용 위치를 함께 돌려준다")
+    void findDetailReturnsEvidenceWithSource() {
         ItemEvidence evidence = storedEvidence();
         when(itemEvidenceRepository.findById(evidence.getItemEvidenceId())).thenReturn(Optional.of(evidence));
 
@@ -177,7 +198,8 @@ class EvidenceServiceTest {
         assertThat(response.aiAnalysisId()).isNull();
         assertThat(response.excluded()).isFalse();
         assertThat(response.excludedAt()).isNull();
-        assertThat(response.source()).isNull();
+        assertThat(response.source()).isNotNull();
+        assertThat(response.source().documentChunkId()).isEqualTo(CHUNK_ID);
     }
 
     @Test

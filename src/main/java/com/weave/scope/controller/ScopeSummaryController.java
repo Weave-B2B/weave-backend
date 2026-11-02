@@ -13,7 +13,7 @@ import java.util.UUID;
 /**
  * CR 범위 요약 — C-11
  *
- * G의 회사·프로젝트 접근 권한 검증 완료 전에는 외부에 제공하지 않는다.
+ * G의 프로젝트 접근 권한과 B의 변경 요청 소속을 서비스에서 검증한다.
  */
 @RestController
 @RequestMapping("/api/v1/projects/{projectId}/change-requests/{changeRequestId}/scope-summary")
@@ -37,7 +37,7 @@ public class ScopeSummaryController {
     ) {
         requireActor(actorMemberId);
 
-        return ResponseEntity.ok(scopeSummaryService.summarize(projectId, changeRequestId));
+        return ResponseEntity.ok(scopeSummaryService.summarize(projectId, changeRequestId, actorMemberId));
     }
 
     private void requireActor(UUID actorMemberId) {

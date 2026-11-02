@@ -1,5 +1,10 @@
 package com.weave.scope.service;
 
+import com.weave.changerequest.dto.CurrentReviewItems;
+import com.weave.changerequest.facade.ChangeRequestFacade;
+import com.weave.common.facade.CommonFacade;
+import com.weave.global.exception.BusinessException;
+import com.weave.global.exception.GlobalErrorCode;
 import com.weave.scope.dto.ScopeStatus;
 import com.weave.scope.dto.ScopeSummary;
 import com.weave.scope.dto.ScopeSummaryQuery;
@@ -22,7 +27,8 @@ import java.util.stream.Collectors;
 /**
  * C-11: CR 범위 요약 조회, 다른 파트용 여러 CR 범위 요약 (ScopeFacade.summarize)
  *
- * G의 프로젝트 접근 권한·AI 분석 결과, B의 CR·현재 검토 버전·요청 항목 목록은 Facade 연동 후 추가한다.
+ * B의 현재 검토 버전·요청 항목과 G의 프로젝트 접근 권한을 Facade로 확인한다.
+ * AI 결과는 결과 스키마가 확정될 때까지 응답에 채우지 않는다.
  */
 @Service
 @RequiredArgsConstructor
@@ -30,23 +36,24 @@ import java.util.stream.Collectors;
 public class ScopeSummaryService {
 
     private final PmJudgmentRepository pmJudgmentRepository;
+    private final CommonFacade commonFacade;
+    private final ChangeRequestFacade changeRequestFacade;
 
-    public ScopeSummaryResponse summarize(UUID projectId, UUID changeRequestId) {
-        // TODO(G): 경로 프로젝트 접근 권한 확인
-        // TODO(B): CR 존재·경로 프로젝트 소속 확인 (아니면 404), 현재 검토 버전 ID와 그 버전의 요청 항목 ID 목록 조회
-        //          B 연동 전에는 집계 대상 항목을 알 수 없어 검토 버전 null, 항목 0건으로 응답한다
-        //          집계(summarizePm)는 테스트 코드로 검증함. 연결 후 통합 테스트·Postman으로 API 전체 확인
-        UUID reviewVersionId = null;
-        List<UUID> requestItemIds = List.of();
+    public ScopeSummaryResponse summarize(UUID projectId, UUID changeRequestId, UUID actorMemberId) {
+        commonFacade.assertProjectAccess(actorMemberId, projectId);
+        CurrentReviewItems current = changeRequestFacade.getCurrentReviewItems(changeRequestId);
+        if (!projectId.equals(current.projectId())) {
+            throw new BusinessException(GlobalErrorCode.NOT_FOUND, "변경 요청을 찾을 수 없습니다.");
+        }
 
-        // TODO(G): 검토 버전의 가장 최근 완료 분석 결과(assessments[].label)로 AI 집계. 없으면 null
+        // 결과 JSON 스키마(assessments의 항목 ID·label)가 공용 계약으로 확정되면 AI 집계를 연결한다.
         ScopeSummaryResponse.AiSummary ai = null;
 
         return new ScopeSummaryResponse(
                 changeRequestId,
-                reviewVersionId,
-                requestItemIds.size(),
-                summarizePm(requestItemIds),
+                current.reviewVersionId(),
+                current.requestItemIds().size(),
+                summarizePm(current.requestItemIds()),
                 ai
         );
     }

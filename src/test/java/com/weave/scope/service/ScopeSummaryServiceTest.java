@@ -1,5 +1,8 @@
 package com.weave.scope.service;
 
+import com.weave.changerequest.dto.CurrentReviewItems;
+import com.weave.changerequest.facade.ChangeRequestFacade;
+import com.weave.common.facade.CommonFacade;
 import com.weave.scope.dto.ScopeStatus;
 import com.weave.scope.dto.ScopeSummary;
 import com.weave.scope.dto.ScopeSummaryQuery;
@@ -35,6 +38,12 @@ class ScopeSummaryServiceTest {
     @Mock
     private PmJudgmentRepository pmJudgmentRepository;
 
+    @Mock
+    private CommonFacade commonFacade;
+
+    @Mock
+    private ChangeRequestFacade changeRequestFacade;
+
     @InjectMocks
     private ScopeSummaryService scopeSummaryService;
 
@@ -66,17 +75,26 @@ class ScopeSummaryServiceTest {
     }
 
     @Test
-    @DisplayName("B 연동 전에는 검토 버전 null, 항목 0건, AI 집계 null로 응답한다")
-    void summarizeBeforeChangeRequestLookup() {
+    @DisplayName("B의 현재 검토 항목으로 PM 요약을 만들고 G 프로젝트 접근을 확인한다")
+    void summarizeUsesCurrentReviewItemsAfterProjectAccessCheck() {
+        UUID projectId = UUID.randomUUID();
         UUID changeRequestId = UUID.randomUUID();
+        UUID actorMemberId = UUID.randomUUID();
+        UUID reviewVersionId = UUID.randomUUID();
+        List<UUID> itemIds = List.of(UUID.randomUUID(), UUID.randomUUID());
+        when(changeRequestFacade.getCurrentReviewItems(changeRequestId)).thenReturn(
+                new CurrentReviewItems(changeRequestId, projectId, reviewVersionId, itemIds));
+        when(pmJudgmentRepository.findLatestByRequestItemIds(itemIds)).thenReturn(List.of(
+                judgment(itemIds.getFirst(), ScopeStatus.IN_SCOPE)));
 
-        ScopeSummaryResponse response = scopeSummaryService.summarize(UUID.randomUUID(), changeRequestId);
+        ScopeSummaryResponse response = scopeSummaryService.summarize(projectId, changeRequestId, actorMemberId);
 
         assertThat(response.changeRequestId()).isEqualTo(changeRequestId);
-        assertThat(response.reviewVersionId()).isNull();
-        assertThat(response.totalItems()).isZero();
-        assertThat(response.pm().judgedItems()).isZero();
+        assertThat(response.reviewVersionId()).isEqualTo(reviewVersionId);
+        assertThat(response.totalItems()).isEqualTo(2);
+        assertThat(response.pm()).isEqualTo(new ScopeSummaryResponse.PmSummary(1, 1, 0, 0, 1));
         assertThat(response.ai()).isNull();
+        verify(commonFacade).assertProjectAccess(actorMemberId, projectId);
     }
 
     @Test

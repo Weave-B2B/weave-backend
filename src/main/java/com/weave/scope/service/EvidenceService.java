@@ -1,6 +1,14 @@
 package com.weave.scope.service;
 
+import com.weave.changerequest.dto.RequestItemContext;
+import com.weave.changerequest.facade.ChangeRequestFacade;
+import com.weave.common.dto.AuditRecord;
+import com.weave.common.facade.CommonFacade;
 import com.weave.global.exception.BusinessException;
+import com.weave.global.exception.GlobalErrorCode;
+import com.weave.project.dto.ChunkView;
+import com.weave.project.dto.ProjectMembershipContext;
+import com.weave.project.facade.ProjectFacade;
 import com.weave.scope.dto.CreateEvidenceRequest;
 import com.weave.scope.dto.EvidenceDetailResponse;
 import com.weave.scope.dto.EvidenceExclusionResponse;
@@ -15,12 +23,13 @@ import org.springframework.transaction.annotation.Transactional;
 
 import java.time.OffsetDateTime;
 import java.time.ZoneOffset;
+import java.util.Map;
 import java.util.UUID;
 
 /**
  * C-05: 근거 인용 상세 조회, C-07: 근거 수동 추가, C-08: 근거 제외
  *
- * G의 프로젝트 접근 권한·감사 기록, B의 요청 항목 확인, A의 청크 확인은 Facade 연동 후 추가한다.
+ * G의 프로젝트 접근·감사, B의 요청 항목, A의 문서 청크 검증을 facade로 수행한다.
  */
 @Service
 @RequiredArgsConstructor
@@ -28,18 +37,32 @@ import java.util.UUID;
 public class EvidenceService {
 
     private final ItemEvidenceRepository itemEvidenceRepository;
+    private final CommonFacade commonFacade;
+    private final ChangeRequestFacade changeRequestFacade;
+    private final ProjectFacade projectFacade;
 
     // 제외된 근거도 조회한다 (판단 이력에서 당시 근거를 확인할 수 있어야 하므로)
+    public EvidenceDetailResponse findDetail(UUID projectId, UUID evidenceId, UUID actorMemberId) {
+        commonFacade.assertProjectAccess(actorMemberId, projectId);
+        return findDetailInProject(projectId, evidenceId);
+    }
+
+    /** Internal/read-model compatibility entry point. HTTP endpoints must use the actor-aware overload. */
     public EvidenceDetailResponse findDetail(UUID projectId, UUID evidenceId) {
-        // TODO(G): 경로 프로젝트 접근 권한 확인
+        return findDetailInProject(projectId, evidenceId);
+    }
+
+    private EvidenceDetailResponse findDetailInProject(UUID projectId, UUID evidenceId) {
         ItemEvidence evidence = itemEvidenceRepository.findById(evidenceId)
                 .orElseThrow(() -> new BusinessException(ScopeErrorCode.EVIDENCE_NOT_FOUND));
-        // TODO(B): 근거의 요청 항목이 경로 프로젝트 소속인지 확인 (아니면 ScopeErrorCode.EVIDENCE_NOT_FOUND)
+        assertItemInProject(evidence.getRequestItemId(), projectId);
 
-        // TODO(A): documentChunkId로 문서 ID·제목·유형, 문서 버전 ID·번호, 페이지, 조항, 오프셋 조회.
-        //          청크를 찾지 못해도 오류로 막지 않고 null
-        //          근거·제외 정보는 테스트 코드로 검증함. 연결 후 통합 테스트·Postman으로 source까지 확인
-        EvidenceDetailResponse.Source source = null;
+        ChunkView chunk = projectFacade.getChunks(java.util.List.of(evidence.getDocumentChunkId()))
+                .get(evidence.getDocumentChunkId());
+        EvidenceDetailResponse.Source source = chunk == null ? null : new EvidenceDetailResponse.Source(
+                chunk.documentChunkId(), chunk.documentId(), chunk.documentTitle(), chunk.documentType(),
+                chunk.documentVersionId(), chunk.documentVersionNo(), chunk.pageNumber(), chunk.paragraphRef(),
+                chunk.startOffset(), chunk.endOffset());
 
         return new EvidenceDetailResponse(
                 evidence.getItemEvidenceId(),
@@ -66,12 +89,18 @@ public class EvidenceService {
             UUID actorMemberId,
             CreateEvidenceRequest request
     ) {
-        // TODO(G): 경로 프로젝트 접근 권한 확인
-        // TODO(B): 요청 항목 존재·경로 프로젝트 소속 확인 (아니면 404), 검토 버전 동결이면 ScopeErrorCode.REVIEW_VERSION_FROZEN, 검토 버전의 기준선 ID 조회
-        // TODO(A): 청크 존재 확인 (아니면 404), 기준선 소속 아니면 ScopeErrorCode.CHUNK_NOT_IN_BASELINE,
-        //          청크 본문에 quote가 없으면 ScopeErrorCode.QUOTE_NOT_IN_CHUNK (공백 차이 무시)
-        // A 연동 전에는 인용문 위치를 확인하지 못하므로 false로 저장한다
-        boolean locationVerified = false;
+        commonFacade.assertProjectAccess(actorMemberId, projectId);
+        RequestItemContext itemContext = assertMutableItemInProject(requestItemId, projectId);
+        ChunkView chunk = projectFacade.getChunks(java.util.List.of(request.documentChunkId()))
+                .get(request.documentChunkId());
+        if (chunk == null) throw new BusinessException(GlobalErrorCode.NOT_FOUND, "문서 청크를 찾을 수 없습니다.");
+        if (!chunk.baselineIds().contains(itemContext.baselineId())) {
+            throw new BusinessException(ScopeErrorCode.CHUNK_NOT_IN_BASELINE);
+        }
+        if (!normalizeQuote(chunk.chunkText()).contains(normalizeQuote(request.quote()))) {
+            throw new BusinessException(ScopeErrorCode.QUOTE_NOT_IN_CHUNK);
+        }
+        boolean locationVerified = true;
 
         // DB UNIQUE는 ai_analysis_id가 NULL인 수동 근거의 중복을 막지 못해 코드에서 확인한다
         if (itemEvidenceRepository.existsByRequestItemIdAndDocumentChunkIdAndExcludedAtIsNull(
@@ -89,7 +118,10 @@ public class EvidenceService {
                 OffsetDateTime.now(ZoneOffset.UTC)
         ));
 
-        // TODO(G): 감사 기록
+        commonFacade.recordAudit(new AuditRecord(companyId(projectId), projectId, "ITEM_EVIDENCE",
+                evidence.getItemEvidenceId(), "CREATE", actorMemberId, Map.of(),
+                Map.of("requestItemId", requestItemId.toString(), "documentChunkId", request.documentChunkId().toString(),
+                        "locationVerified", true), null, evidence.getCreatedAt()));
 
         return new EvidenceResponse(
                 evidence.getItemEvidenceId(),
@@ -114,14 +146,15 @@ public class EvidenceService {
         ItemEvidence evidence = itemEvidenceRepository.findById(evidenceId)
                 .orElseThrow(() -> new BusinessException(ScopeErrorCode.EVIDENCE_NOT_FOUND));
 
-        // TODO(G): 경로 프로젝트 접근 권한 확인
-        // TODO(B): 근거의 요청 항목이 경로 프로젝트 소속인지 확인 (아니면 ScopeErrorCode.EVIDENCE_NOT_FOUND),
-        //          검토 버전 동결이면 ScopeErrorCode.REVIEW_VERSION_FROZEN
+        commonFacade.assertProjectAccess(actorMemberId, projectId);
+        assertMutableItemInProject(evidence.getRequestItemId(), projectId);
 
         // 이미 제외된 근거면 ScopeErrorCode.EVIDENCE_ALREADY_EXCLUDED. 변경은 트랜잭션 종료 시 반영된다
         evidence.exclude(request.exclusionReason(), actorMemberId, OffsetDateTime.now(ZoneOffset.UTC));
 
-        // TODO(G): 감사 기록
+        commonFacade.recordAudit(new AuditRecord(companyId(projectId), projectId, "ITEM_EVIDENCE",
+                evidence.getItemEvidenceId(), "STATUS_CHANGE", actorMemberId,
+                Map.of("excluded", false), Map.of("excluded", true), request.exclusionReason(), evidence.getExcludedAt()));
 
         return new EvidenceExclusionResponse(
                 evidence.getItemEvidenceId(),
@@ -130,5 +163,27 @@ public class EvidenceService {
                 evidence.getExcludedBy(),
                 evidence.getExcludedAt()
         );
+    }
+
+    private RequestItemContext assertMutableItemInProject(UUID requestItemId, UUID projectId) {
+        RequestItemContext context = assertItemInProject(requestItemId, projectId);
+        if (context.frozen()) throw new BusinessException(ScopeErrorCode.REVIEW_VERSION_FROZEN);
+        return context;
+    }
+
+    private RequestItemContext assertItemInProject(UUID requestItemId, UUID projectId) {
+        RequestItemContext context = changeRequestFacade.getRequestItemContext(requestItemId);
+        if (!projectId.equals(context.projectId())) throw new BusinessException(ScopeErrorCode.EVIDENCE_NOT_FOUND);
+        return context;
+    }
+
+    private UUID companyId(UUID projectId) {
+        return projectFacade.findMembershipContext(projectId)
+                .map(ProjectMembershipContext::companyId)
+                .orElseThrow(() -> new BusinessException(GlobalErrorCode.NOT_FOUND, "프로젝트를 찾을 수 없습니다."));
+    }
+
+    private String normalizeQuote(String value) {
+        return value == null ? "" : value.replaceAll("\\s+", "");
     }
 }

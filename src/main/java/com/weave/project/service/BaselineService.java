@@ -1,5 +1,6 @@
 package com.weave.project.service;
 
+import com.weave.changerequest.facade.ChangeRequestFacade;
 import com.weave.global.auth.CurrentMember;
 import com.weave.global.exception.BusinessException;
 import com.weave.global.response.PageRequests;
@@ -58,6 +59,7 @@ public class BaselineService {
     private final DocumentRepository documentRepository;
     private final DocumentVersionRepository documentVersionRepository;
     private final ProjectAccessChecker accessChecker;
+    private final ChangeRequestFacade changeRequestFacade;
 
     /** A-18 기준선 변경 (이 프로젝트의 PM) */
     @Transactional
@@ -179,9 +181,10 @@ public class BaselineService {
                 .map(v -> new BaselineCreateResponse.Warning(v.getDocumentVersionId(),
                         BaselineCreateResponse.PROCESSING_NOT_READY))
                 .toList();
-        // TODO(B 연결): 진행 중인 변경 요청 중 재분석 대상 수 (reanalysisTargetCount)
+        int reanalysisTargetCount = previous == null ? 0
+                : Math.toIntExact(changeRequestFacade.countReanalysisTargets(previous.getBaselineId()));
         return new BaselineCreateResponse(baseline.getBaselineId(), baseline.getBaselineVersionNo(),
-                previous == null ? null : previous.getBaselineId(), 0, warnings);
+                previous == null ? null : previous.getBaselineId(), reanalysisTargetCount, warnings);
     }
 
     private BaselineDetailResponse toDetail(Project project, Baseline baseline) {

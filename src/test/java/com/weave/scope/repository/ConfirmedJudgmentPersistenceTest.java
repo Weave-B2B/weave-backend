@@ -2,6 +2,7 @@ package com.weave.scope.repository;
 
 import com.weave.changerequest.dto.ReviewItemsResponse;
 import com.weave.changerequest.facade.ChangeRequestFacade;
+import com.weave.common.facade.CommonFacade;
 import com.weave.scope.dto.ConfirmedJudgmentView;
 import com.weave.scope.dto.ScopeStatus;
 import com.weave.scope.entity.PmJudgment;
@@ -48,6 +49,9 @@ class ConfirmedJudgmentPersistenceTest {
 
     @MockitoBean
     private ChangeRequestFacade changeRequestFacade;
+
+    @MockitoBean
+    private CommonFacade commonFacade;
 
     private final OffsetDateTime now = OffsetDateTime.now(ZoneOffset.UTC).truncatedTo(ChronoUnit.MICROS);
 

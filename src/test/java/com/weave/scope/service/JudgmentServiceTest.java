@@ -1,9 +1,13 @@
 package com.weave.scope.service;
 
 import com.weave.changerequest.dto.ReviewItemsResponse;
+import com.weave.changerequest.dto.RequestItemContext;
 import com.weave.changerequest.facade.ChangeRequestFacade;
+import com.weave.common.facade.CommonFacade;
 import com.weave.global.exception.BusinessException;
 import com.weave.global.exception.GlobalErrorCode;
+import com.weave.project.dto.ProjectMembershipContext;
+import com.weave.project.facade.ProjectFacade;
 import com.weave.scope.dto.ConfirmedJudgmentView;
 import com.weave.scope.dto.CreateJudgmentRequest;
 import com.weave.scope.dto.JudgmentHistoryResponse;
@@ -59,6 +63,9 @@ class JudgmentServiceTest {
     @Mock
     private ChangeRequestFacade changeRequestFacade;
 
+    @Mock private CommonFacade commonFacade;
+    @Mock private ProjectFacade projectFacade;
+
     @InjectMocks
     private JudgmentService judgmentService;
 
@@ -72,6 +79,10 @@ class JudgmentServiceTest {
             ReflectionTestUtils.setField(judgment, "pmJudgmentId", savedJudgmentId);
             return judgment;
         });
+        lenient().when(changeRequestFacade.getRequestItemContext(REQUEST_ITEM_ID)).thenReturn(
+                new RequestItemContext(REQUEST_ITEM_ID, UUID.randomUUID(), PROJECT_ID, UUID.randomUUID(), UUID.randomUUID(), null));
+        lenient().when(projectFacade.findMembershipContext(PROJECT_ID)).thenReturn(
+                java.util.Optional.of(new ProjectMembershipContext(PROJECT_ID, UUID.randomUUID())));
     }
 
     @Test
