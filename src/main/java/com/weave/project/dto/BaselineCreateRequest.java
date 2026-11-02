@@ -13,7 +13,7 @@ public record BaselineCreateRequest(
         @NotEmpty List<@NotNull UUID> documentVersionIds,
         @NotNull LocalDate baselineEffectiveDate,
         @NotBlank String changeReason,
-        /** E-10에서 호출할 때만 씀. baseline 테이블에 컬럼이 없어 아직 저장하지 않는다 */
+        /** E-10 최종 합의 기준선은 ProjectFacade.createBaselineFromAgreement로 생성·연결한다. */
         UUID changeAgreementId
 ) {
 }

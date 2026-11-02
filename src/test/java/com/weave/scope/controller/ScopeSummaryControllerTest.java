@@ -1,15 +1,20 @@
 package com.weave.scope.controller;
 
+import com.weave.global.auth.CompanyRole;
+import com.weave.global.auth.CurrentMember;
+import com.weave.global.auth.CurrentMemberProvider;
 import com.weave.scope.dto.ScopeSummaryResponse;
 import com.weave.scope.service.ScopeSummaryService;
+import jakarta.servlet.http.HttpServletRequest;
+import java.util.Optional;
+import java.util.UUID;
+import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.autoconfigure.web.servlet.WebMvcTest;
 import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import org.springframework.test.web.servlet.MockMvc;
-
-import java.util.UUID;
 
 import static org.hamcrest.Matchers.startsWith;
 import static org.mockito.ArgumentMatchers.any;
@@ -34,6 +39,19 @@ class ScopeSummaryControllerTest {
     @MockitoBean
     private ScopeSummaryService scopeSummaryService;
 
+    @MockitoBean
+    private CurrentMemberProvider currentMemberProvider;
+
+    @BeforeEach
+    void setUpCurrentMember() {
+        when(currentMemberProvider.resolve(any(HttpServletRequest.class))).thenAnswer(invocation -> {
+            HttpServletRequest request = invocation.getArgument(0);
+            return "true".equals(request.getHeader("X-Test-Authenticated"))
+                    ? Optional.of(new CurrentMember(UUID.randomUUID(), ACTOR_ID, CompanyRole.PM))
+                    : Optional.empty();
+        });
+    }
+
     @Test
     @DisplayName("범위 요약을 조회하면 200과 PM 집계를 돌려준다")
     void summarizeReturns200() throws Exception {
@@ -43,7 +61,7 @@ class ScopeSummaryControllerTest {
                 new ScopeSummaryResponse.PmSummary(3, 0, 3, 0, 3), null));
 
         mockMvc.perform(get(URL, PROJECT_ID, CHANGE_REQUEST_ID)
-                        .requestAttr("authenticatedCompanyMemberId", ACTOR_ID))
+                        .header("X-Test-Authenticated", "true"))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.changeRequestId").value(CHANGE_REQUEST_ID.toString()))
                 .andExpect(jsonPath("$.reviewVersionId").value(reviewVersionId.toString()))
@@ -68,7 +86,7 @@ class ScopeSummaryControllerTest {
     @DisplayName("경로의 CR ID가 UUID 형식이 아니면 400")
     void invalidChangeRequestIdPathReturns400() throws Exception {
         mockMvc.perform(get(URL, PROJECT_ID, "not-a-uuid")
-                        .requestAttr("authenticatedCompanyMemberId", ACTOR_ID))
+                        .header("X-Test-Authenticated", "true"))
                 .andExpect(status().isBadRequest())
                 .andExpect(jsonPath("$.code").value("GLOBAL_INVALID_INPUT"))
                 .andExpect(jsonPath("$.message").value(startsWith("changeRequestId:")));

@@ -1,11 +1,21 @@
 package com.weave.scope.controller;
 
+import com.weave.global.auth.CompanyRole;
+import com.weave.global.auth.CurrentMember;
+import com.weave.global.auth.CurrentMemberProvider;
 import com.weave.scope.dto.CreateJudgmentRequest;
 import com.weave.scope.dto.JudgmentHistoryResponse;
 import com.weave.scope.dto.JudgmentResponse;
 import com.weave.scope.dto.ScopeStatus;
 import com.weave.scope.entity.enums.EvidenceOrigin;
 import com.weave.scope.service.JudgmentService;
+import jakarta.servlet.http.HttpServletRequest;
+import java.time.OffsetDateTime;
+import java.time.ZoneOffset;
+import java.util.List;
+import java.util.Optional;
+import java.util.UUID;
+import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -14,11 +24,6 @@ import org.springframework.http.MediaType;
 import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.ResultActions;
-
-import java.time.OffsetDateTime;
-import java.time.ZoneOffset;
-import java.util.List;
-import java.util.UUID;
 
 import static org.hamcrest.Matchers.startsWith;
 import static org.mockito.ArgumentMatchers.any;
@@ -45,6 +50,19 @@ class JudgmentControllerTest {
     @MockitoBean
     private JudgmentService judgmentService;
 
+    @MockitoBean
+    private CurrentMemberProvider currentMemberProvider;
+
+    @BeforeEach
+    void setUpCurrentMember() {
+        when(currentMemberProvider.resolve(any(HttpServletRequest.class))).thenAnswer(invocation -> {
+            HttpServletRequest request = invocation.getArgument(0);
+            return "true".equals(request.getHeader("X-Test-Authenticated"))
+                    ? Optional.of(new CurrentMember(UUID.randomUUID(), ACTOR_ID, CompanyRole.PM))
+                    : Optional.empty();
+        });
+    }
+
     @Test
     @DisplayName("판단을 확정하면 201과 판단을 돌려준다")
     void createReturns201WithJudgment() throws Exception {
@@ -55,7 +73,7 @@ class JudgmentControllerTest {
                         ACTOR_ID, OffsetDateTime.now(ZoneOffset.UTC), List.of(evidenceId)));
 
         mockMvc.perform(post(URL, PROJECT_ID, REQUEST_ITEM_ID)
-                        .requestAttr("authenticatedCompanyMemberId", ACTOR_ID)
+                        .header("X-Test-Authenticated", "true")
                         .contentType(MediaType.APPLICATION_JSON)
                         .content("""
                                 {"scopeStatus": "OUT_OF_SCOPE", "judgmentReason": "제외 조항", "evidenceIds": ["%s"]}
@@ -113,7 +131,7 @@ class JudgmentControllerTest {
 
     private ResultActions assertInvalid(String body) throws Exception {
         ResultActions result = mockMvc.perform(post(URL, PROJECT_ID, REQUEST_ITEM_ID)
-                        .requestAttr("authenticatedCompanyMemberId", ACTOR_ID)
+                        .header("X-Test-Authenticated", "true")
                         .contentType(MediaType.APPLICATION_JSON)
                         .content(body))
                 .andExpect(status().isBadRequest())
@@ -127,7 +145,7 @@ class JudgmentControllerTest {
     @DisplayName("경로의 요청 항목 ID가 UUID 형식이 아니면 400")
     void invalidRequestItemIdPathReturns400() throws Exception {
         mockMvc.perform(post(URL, PROJECT_ID, "not-a-uuid")
-                        .requestAttr("authenticatedCompanyMemberId", ACTOR_ID)
+                        .header("X-Test-Authenticated", "true")
                         .contentType(MediaType.APPLICATION_JSON)
                         .content("{\"scopeStatus\": \"IN_SCOPE\"}"))
                 .andExpect(status().isBadRequest())
@@ -150,7 +168,7 @@ class JudgmentControllerTest {
                                 EvidenceOrigin.MANUAL, true, OffsetDateTime.now(ZoneOffset.UTC), ACTOR_ID, "기준선과 맞지 않음"))))));
 
         mockMvc.perform(get(URL, PROJECT_ID, REQUEST_ITEM_ID)
-                        .requestAttr("authenticatedCompanyMemberId", ACTOR_ID))
+                        .header("X-Test-Authenticated", "true"))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.requestItemId").value(REQUEST_ITEM_ID.toString()))
                 .andExpect(jsonPath("$.judgments[0].pmJudgmentId").value(judgmentId.toString()))

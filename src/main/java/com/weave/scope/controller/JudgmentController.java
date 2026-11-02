@@ -1,7 +1,6 @@
 package com.weave.scope.controller;
 
-import com.weave.global.exception.BusinessException;
-import com.weave.global.exception.GlobalErrorCode;
+import com.weave.global.auth.CurrentMember;
 import com.weave.scope.dto.CreateJudgmentRequest;
 import com.weave.scope.dto.JudgmentHistoryResponse;
 import com.weave.scope.dto.JudgmentResponse;
@@ -17,7 +16,7 @@ import java.util.UUID;
 /**
  * 범위 판단 (pm_judgment) — C-09, C-10
  *
- * G의 회사·프로젝트 접근 권한 검증 완료 전에는 외부에 제공하지 않는다.
+ * 인증된 CurrentMember와 G의 프로젝트 접근 권한을 서비스에서 검증한다.
  */
 @RestController
 @RequestMapping("/api/v1/projects/{projectId}/request-items/{requestItemId}/judgments")
@@ -32,21 +31,13 @@ public class JudgmentController {
             @PathVariable("projectId") UUID projectId,
 
             @PathVariable("requestItemId") UUID requestItemId,
-
-            @RequestAttribute(
-                    value = "authenticatedCompanyMemberId",
-                    required = false
-            )
-            UUID actorMemberId,
-
+            CurrentMember member,
             @Valid @RequestBody CreateJudgmentRequest request
     ) {
-        requireActor(actorMemberId);
-
         JudgmentResponse response = judgmentService.create(
                 projectId,
                 requestItemId,
-                actorMemberId,
+                member.companyMemberId(),
                 request
         );
 
@@ -59,21 +50,8 @@ public class JudgmentController {
             @PathVariable("projectId") UUID projectId,
 
             @PathVariable("requestItemId") UUID requestItemId,
-
-            @RequestAttribute(
-                    value = "authenticatedCompanyMemberId",
-                    required = false
-            )
-            UUID actorMemberId
+            CurrentMember member
     ) {
-        requireActor(actorMemberId);
-
-        return ResponseEntity.ok(judgmentService.findHistory(projectId, requestItemId, actorMemberId));
-    }
-
-    private void requireActor(UUID actorMemberId) {
-        if (actorMemberId == null) {
-            throw new BusinessException(GlobalErrorCode.UNAUTHORIZED);
-        }
+        return ResponseEntity.ok(judgmentService.findHistory(projectId, requestItemId, member.companyMemberId()));
     }
 }

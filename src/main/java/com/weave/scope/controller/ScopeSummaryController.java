@@ -1,7 +1,6 @@
 package com.weave.scope.controller;
 
-import com.weave.global.exception.BusinessException;
-import com.weave.global.exception.GlobalErrorCode;
+import com.weave.global.auth.CurrentMember;
 import com.weave.scope.dto.ScopeSummaryResponse;
 import com.weave.scope.service.ScopeSummaryService;
 import lombok.RequiredArgsConstructor;
@@ -28,21 +27,8 @@ public class ScopeSummaryController {
             @PathVariable("projectId") UUID projectId,
 
             @PathVariable("changeRequestId") UUID changeRequestId,
-
-            @RequestAttribute(
-                    value = "authenticatedCompanyMemberId",
-                    required = false
-            )
-            UUID actorMemberId
+            CurrentMember member
     ) {
-        requireActor(actorMemberId);
-
-        return ResponseEntity.ok(scopeSummaryService.summarize(projectId, changeRequestId, actorMemberId));
-    }
-
-    private void requireActor(UUID actorMemberId) {
-        if (actorMemberId == null) {
-            throw new BusinessException(GlobalErrorCode.UNAUTHORIZED);
-        }
+        return ResponseEntity.ok(scopeSummaryService.summarize(projectId, changeRequestId, member.companyMemberId()));
     }
 }

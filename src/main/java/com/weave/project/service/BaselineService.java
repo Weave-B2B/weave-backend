@@ -65,7 +65,7 @@ public class BaselineService {
     @Transactional
     public BaselineCreateResponse create(UUID projectId, CurrentMember member, BaselineCreateRequest request) {
         Project project = accessChecker.getProjectAsPmForUpdate(projectId, member);
-        // TODO(E 연결): changeAgreementId 저장 (baseline 테이블에 컬럼 추가 필요)
+        // 최종 변경 합의 기준선 연결은 E가 ProjectFacade.createBaselineFromAgreement로 처리한다.
         return createBaseline(project, request.documentVersionIds(), request.baselineEffectiveDate(),
                 request.changeReason().trim(), member.companyMemberId());
     }
