@@ -1,14 +1,23 @@
 package com.weave.billing.facade;
 
+import com.weave.agreement.dto.AgreementItemView;
 import com.weave.agreement.facade.AgreementFacade;
+import com.weave.billing.domain.BillingEligibilityStatus;
 import com.weave.billing.dto.AgreementBillingSummary;
 import com.weave.billing.dto.ExecutionStatusView;
+import com.weave.billing.dto.ProjectUnbilledSummary;
+import com.weave.billing.entity.BillingCandidate;
 import com.weave.billing.repository.BillingCandidateRepository;
 import com.weave.billing.repository.ExecutionRepository;
 import com.weave.billing.repository.InvoiceItemRepository;
 import com.weave.global.exception.BusinessException;
 import com.weave.global.exception.GlobalErrorCode;
 import java.math.BigDecimal;
+import java.math.RoundingMode;
+import java.util.ArrayList;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
 import java.util.Optional;
 import java.util.UUID;
 import lombok.RequiredArgsConstructor;
@@ -24,6 +33,9 @@ import org.springframework.transaction.annotation.Transactional;
 @RequiredArgsConstructor
 @Transactional(readOnly = true)
 public class BillingFacade {
+
+    private static final BigDecimal PERCENT = BigDecimal.valueOf(100);
+    private static final int AMOUNT_SCALE = 2;
 
     private final ExecutionRepository executionRepository;
     private final BillingCandidateRepository candidateRepository;
@@ -53,5 +65,43 @@ public class BillingFacade {
                 candidate.map(value -> value.getBillingCandidateId()).orElse(null),
                 candidate.map(value -> value.getEligibilityStatus()).orElse(null),
                 agreementItem.agreedAmount(), issued, agreementItem.agreedAmount().subtract(issued));
+    }
+
+    /**
+     * A 등: 프로젝트의 통화별 미청구 금액과 청구 가능 건수를 조회한다.
+     *
+     * <p>청구 가능 후보({@link BillingEligibilityStatus#ELIGIBLE})만 대상으로, 한도(합의액 × 청구 비율)에서
+     * 기발행액을 뺀 잔액이 0보다 큰 건을 합산한다. 한도 계산은 BillingService.candidateLimit()과 같은 규칙을 쓴다.
+     * 합의 항목 통화가 프로젝트 통화와 다를 수 있으므로 통화별로 나누고, 통화 이름 순으로 돌려준다.</p>
+     */
+    public List<ProjectUnbilledSummary> getProjectUnbilledSummary(UUID projectId) {
+        List<BillingCandidate> candidates = candidateRepository
+                .findByProjectIdAndEligibilityStatus(projectId, BillingEligibilityStatus.ELIGIBLE);
+        Map<String, ProjectUnbilledSummary> byCurrency = new LinkedHashMap<>();
+        for (BillingCandidate candidate : candidates) {
+            AgreementItemView agreementItem = agreementFacade.getAgreementItem(candidate.getAgreementItemId());
+            BigDecimal remaining = limit(agreementItem.agreedAmount(), candidate.getBillingRatio())
+                    .subtract(invoiceItemRepository.sumIssuedByCandidateId(candidate.getBillingCandidateId()));
+            if (remaining.signum() <= 0) {
+                continue;
+            }
+            ProjectUnbilledSummary current = byCurrency.get(agreementItem.currency());
+            if (current == null) {
+                byCurrency.put(agreementItem.currency(), new ProjectUnbilledSummary(
+                        agreementItem.currency(), remaining.setScale(AMOUNT_SCALE, RoundingMode.HALF_UP), 1L));
+            } else {
+                byCurrency.put(agreementItem.currency(), new ProjectUnbilledSummary(
+                        current.currency(), current.amount().add(remaining).setScale(AMOUNT_SCALE, RoundingMode.HALF_UP),
+                        current.billableCount() + 1L));
+            }
+        }
+        List<ProjectUnbilledSummary> summaries = new ArrayList<>(byCurrency.values());
+        summaries.sort((left, right) -> left.currency().compareTo(right.currency()));
+        return summaries;
+    }
+
+    /** 청구 한도(합의액 × 청구 비율). BillingService.candidateLimit()과 같은 계산이다. */
+    private BigDecimal limit(BigDecimal agreedAmount, BigDecimal billingRatio) {
+        return agreedAmount.multiply(billingRatio).divide(PERCENT, AMOUNT_SCALE, RoundingMode.HALF_UP);
     }
 }
