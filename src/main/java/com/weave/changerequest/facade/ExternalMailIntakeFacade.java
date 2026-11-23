@@ -48,6 +48,8 @@ public class ExternalMailIntakeFacade {
     /** 회신 맥락에 넣을 이전 메일 수 상한 (최근 것부터) */
     static final int MAX_THREAD_MESSAGES = 5;
     /** Agent 1이 받는 항목 유형 (그 외 유형은 맥락에서 뺀다) */
+    /** 회신 재분석 시 이전 항목을 거슬러 올라가는 최대 단계 (같은 회신을 여러 번 재분석한 경우) */
+    static final int MAX_PREDECESSOR_DEPTH = 10;
     static final Set<String> AGENT_ITEM_TYPES = Set.of("function", "constraint", "deadline", "dependency", "question");
 
     private final ChangeRequestRepository changeRequestRepository;
@@ -166,15 +168,7 @@ public class ExternalMailIntakeFacade {
     public void appendRequestItems(UUID projectId, UUID changeRequestId, UUID reviewVersionId, UUID actorMemberId,
                                    long expectedItemRevision, UUID latestSourceId, String reason,
                                    List<SaveRequestItemsRequest.Item> newItems) {
-        List<SaveRequestItemsRequest.Item> merged = new ArrayList<>();
-        for (RequestItem item : requestItemRepository.findAllForReview(reviewVersionId)) {
-            UUID sourceId = item.getRequestSource() == null ? null : item.getRequestSource().getRequestSourceId();
-            if (latestSourceId.equals(sourceId)) {
-                continue;
-            }
-            merged.add(new SaveRequestItemsRequest.Item(item.getRequestItemId(), item.getItemType(), item.getContent(),
-                    sourceId, item.getSourceStart(), item.getSourceEnd(), null, item.getChangeKind()));
-        }
+        List<SaveRequestItemsRequest.Item> merged = new ArrayList<>(baseItems(reviewVersionId, latestSourceId).values());
         merged.addAll(newItems);
         requestItemService.getObject().save(projectId, changeRequestId, reviewVersionId, actorMemberId,
                 new SaveRequestItemsRequest(expectedItemRevision, reason, merged));
@@ -198,12 +192,10 @@ public class ExternalMailIntakeFacade {
                         s.getReceivedAt(), s.getSummary() != null ? s.getSummary() : s.getRequestOriginalText()))
                 .toList();
         UUID latestSourceId = sources.get(sources.size() - 1).getRequestSourceId();
-        // 최신 원문(분석 대상)에서 이미 나온 항목은 빼고 준다 — 반영할 때도 새 결과로 바뀐다
-        List<ExternalThreadContext.Item> items = requestItemRepository.findAllForReview(reviewVersionId).stream()
-                .filter(i -> i.getRequestSource() == null
-                        || !latestSourceId.equals(i.getRequestSource().getRequestSourceId()))
-                .filter(i -> i.getItemType() != null && AGENT_ITEM_TYPES.contains(i.getItemType().toLowerCase()))
-                .map(i -> new ExternalThreadContext.Item(i.getRequestItemId(), i.getItemType().toLowerCase(), i.getContent()))
+        // 최신 원문(분석 대상)을 분석하기 전 상태의 항목을 준다 — 반영할 때도 같은 기준에서 새 결과로 바뀐다
+        List<ExternalThreadContext.Item> items = baseItems(reviewVersionId, latestSourceId).values().stream()
+                .filter(i -> i.itemType() != null && AGENT_ITEM_TYPES.contains(i.itemType().toLowerCase()))
+                .map(i -> new ExternalThreadContext.Item(i.requestItemId(), i.itemType().toLowerCase(), i.content()))
                 .toList();
         return Optional.of(new ExternalThreadContext(messages, items));
     }
@@ -217,16 +209,7 @@ public class ExternalMailIntakeFacade {
     public void applyThreadItems(UUID projectId, UUID changeRequestId, UUID reviewVersionId, UUID actorMemberId,
                                  long expectedItemRevision, UUID latestSourceId, String reason,
                                  List<ThreadItemChange> changes) {
-        Map<UUID, SaveRequestItemsRequest.Item> kept = new LinkedHashMap<>();
-        for (RequestItem item : requestItemRepository.findAllForReview(reviewVersionId)) {
-            UUID sourceId = item.getRequestSource() == null ? null : item.getRequestSource().getRequestSourceId();
-            if (latestSourceId.equals(sourceId)) {
-                continue;
-            }
-            kept.put(item.getRequestItemId(), new SaveRequestItemsRequest.Item(item.getRequestItemId(),
-                    item.getItemType(), item.getContent(), sourceId, item.getSourceStart(), item.getSourceEnd(),
-                    null, item.getChangeKind()));
-        }
+        Map<UUID, SaveRequestItemsRequest.Item> kept = baseItems(reviewVersionId, latestSourceId);
         List<SaveRequestItemsRequest.Item> added = new ArrayList<>();
         for (ThreadItemChange change : changes) {
             boolean targetExists = change.targetItemId() != null && kept.containsKey(change.targetItemId());
@@ -250,6 +233,49 @@ public class ExternalMailIntakeFacade {
         merged.addAll(added);
         requestItemService.getObject().save(projectId, changeRequestId, reviewVersionId, actorMemberId,
                 new SaveRequestItemsRequest(expectedItemRevision, reason, merged));
+    }
+
+    /**
+     * 최신 원문(회신)을 분석하기 전 상태의 현재 항목. 키는 현재 항목 ID다.
+     * - 다른 원문·수동 항목은 그대로 둔다.
+     * - 최신 원문의 이전 분석이 기존 항목을 수정(UPDATE)한 결과는 수정 전 항목 내용으로 되돌린다.
+     *   이렇게 해야 같은 회신을 다시 분석해도 원래 항목이 맥락·반영 대상에서 사라지지 않는다.
+     *   (ID는 현재 항목을 쓴다 — 저장 시 이전 항목은 현재 목록에 있어야 하므로)
+     * - 최신 원문에서 새로 나온 항목은 뺀다 (새 결과로 바뀐다).
+     */
+    private Map<UUID, SaveRequestItemsRequest.Item> baseItems(UUID reviewVersionId, UUID latestSourceId) {
+        Map<UUID, SaveRequestItemsRequest.Item> base = new LinkedHashMap<>();
+        for (RequestItem item : requestItemRepository.findAllForReview(reviewVersionId)) {
+            RequestItem origin = fromLatest(item, latestSourceId) ? priorVersion(item, latestSourceId) : item;
+            if (origin == null) {
+                continue;
+            }
+            UUID sourceId = origin.getRequestSource() == null ? null : origin.getRequestSource().getRequestSourceId();
+            base.put(item.getRequestItemId(), new SaveRequestItemsRequest.Item(item.getRequestItemId(),
+                    origin.getItemType(), origin.getContent(), sourceId, origin.getSourceStart(), origin.getSourceEnd(),
+                    null, origin.getChangeKind()));
+        }
+        return base;
+    }
+
+    /** 최신 원문에서 나온 항목이면 이전 항목을 따라가 최신 원문 분석 전의 항목을 찾는다. 새로 나온 항목이면 null */
+    private RequestItem priorVersion(RequestItem item, UUID latestSourceId) {
+        RequestItem current = item;
+        for (int depth = 0; depth < MAX_PREDECESSOR_DEPTH && fromLatest(current, latestSourceId); depth++) {
+            List<UUID> parents = current.getPredecessorItemIds();
+            if (parents == null || parents.size() != 1) {
+                return null;
+            }
+            current = requestItemRepository.findById(parents.get(0)).orElse(null);
+            if (current == null) {
+                return null;
+            }
+        }
+        return fromLatest(current, latestSourceId) ? null : current;
+    }
+
+    private static boolean fromLatest(RequestItem item, UUID latestSourceId) {
+        return item.getRequestSource() != null && latestSourceId.equals(item.getRequestSource().getRequestSourceId());
     }
 
     public String getProgressStatus(UUID changeRequestId) {
