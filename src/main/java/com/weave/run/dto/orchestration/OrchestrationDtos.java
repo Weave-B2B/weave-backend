@@ -7,6 +7,13 @@ import com.weave.common.ai.dto.agent1.Agent1Request;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
+import jakarta.validation.constraints.NotBlank;
+import jakarta.validation.constraints.NotNull;
+import jakarta.validation.constraints.PositiveOrZero;
+import jakarta.validation.constraints.Pattern;
+import jakarta.validation.constraints.Size;
+import com.fasterxml.jackson.databind.PropertyNamingStrategies;
+import com.fasterxml.jackson.databind.annotation.JsonNaming;
 
 public class OrchestrationDtos {
 
@@ -61,6 +68,36 @@ public class OrchestrationDtos {
     public record StepRequest(
             int expectedStateRevision
     ) {}
+
+    /** FE -> BE 새 단가표·계산 컨텍스트 재산정 요청 */
+    public record RecalculateRequest(
+            String rateCardId,
+            String reason,
+            Boolean autoExecute
+    ) {}
+
+    public record AnswerRequest(@NotNull @PositiveOrZero Integer expectedStateRevision,
+            @NotBlank @Size(max=255) String operationId, @NotBlank String questionId,
+            @NotBlank @Size(max=4000) String answer,
+            @NotNull @Pattern(regexp="provided|unknown") String disposition) {}
+
+    public record ReviewRequest(@NotNull @PositiveOrZero Integer expectedStateRevision,
+            @NotBlank @Size(max=255) String operationId,
+            @NotNull @Pattern(regexp="approve|hold|reject") String decision) {}
+
+    public record ResumeRequest(@NotNull @PositiveOrZero Integer expectedStateRevision,
+            @NotBlank @Size(max=255) String operationId) {}
+
+    @JsonNaming(PropertyNamingStrategies.SnakeCaseStrategy.class)
+    public record SupervisorAnswerPayload(int expectedStateRevision, String operationId,
+            String questionId, String answer, String disposition) {}
+
+    @JsonNaming(PropertyNamingStrategies.SnakeCaseStrategy.class)
+    public record SupervisorReviewPayload(int expectedStateRevision, String operationId,
+            JsonNode bundle, String decision) {}
+
+    @JsonNaming(PropertyNamingStrategies.SnakeCaseStrategy.class)
+    public record SupervisorResumePayload(int expectedStateRevision, String operationId) {}
 
     /** BE -> FE 통합 오케스트레이션 뷰 */
     public record OrchestrationView(

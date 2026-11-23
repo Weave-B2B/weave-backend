@@ -27,6 +27,22 @@ class AiOrchestrationClientTest {
 
     private final UUID actor = UUID.randomUUID();
 
+    @Test
+    void pmAnswerAndFinalReviewUseSnakeCaseWithTheActorIdentity() {
+        var response = """
+                {"status":"ready","state":{"run_id":"run-1","state_revision":4,"status":"RUNNING","agents":{}},"questions":[],"documents":{}}
+                """;
+        mockServer.expect(requestTo("http://localhost:8000/api/v2/runs/run-1/supervisor/answers"))
+                .andExpect(method(HttpMethod.POST))
+                .andExpect(header("X-Actor-Member-Id",actor.toString()))
+                .andExpect(org.springframework.test.web.client.match.MockRestRequestMatchers.content().json("""
+                        {"expected_state_revision":3,"operation_id":"op1","question_id":"q1","answer":"예","disposition":"provided"}
+                        """))
+                .andRespond(withSuccess(response,MediaType.APPLICATION_JSON));
+        client.answerSupervisor(actor,"run-1",new com.weave.run.dto.orchestration.OrchestrationDtos.SupervisorAnswerPayload(3,"op1","q1","예","provided"));
+        mockServer.verify();
+    }
+
     @BeforeEach
     void setUp() {
         RestClient.Builder builder = RestClient.builder();

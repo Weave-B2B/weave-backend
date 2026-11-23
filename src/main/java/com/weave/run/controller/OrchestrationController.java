@@ -2,6 +2,7 @@ package com.weave.run.controller;
 
 import com.weave.global.auth.CurrentMember;
 import com.weave.run.dto.orchestration.OrchestrationDtos.OrchestrationView;
+import com.weave.run.dto.orchestration.OrchestrationDtos.RecalculateRequest;
 import com.weave.run.dto.orchestration.OrchestrationDtos.StepRequest;
 import com.weave.run.dto.orchestration.OrchestrationDtos.TriggerRequest;
 import com.weave.run.service.OrchestrationBridgeService;
@@ -67,5 +68,41 @@ public class OrchestrationController {
         return ResponseEntity.ok(
                 orchestrationBridgeService.getStatus(projectId, changeRequestId, member.companyMemberId())
         );
+    }
+
+    /**
+     * 새 유효 단가표 및 승인 엑셀로 기존 Run의 계산 컨텍스트를 갱신하고 재산정
+     */
+    @PostMapping("/recalculate")
+    public ResponseEntity<OrchestrationView> recalculate(
+            @PathVariable UUID projectId,
+            @PathVariable UUID changeRequestId,
+            CurrentMember member,
+            @RequestBody(required = false) RecalculateRequest request
+    ) {
+        return ResponseEntity.ok(
+                orchestrationBridgeService.recalculateWithRateCard(
+                        projectId, changeRequestId, member.companyMemberId(), request)
+        );
+    }
+    @PostMapping("/answers")
+    public ResponseEntity<OrchestrationView> answer(@PathVariable UUID projectId,
+            @PathVariable UUID changeRequestId, CurrentMember member,
+            @jakarta.validation.Valid @RequestBody com.weave.run.dto.orchestration.OrchestrationDtos.AnswerRequest request) {
+        return ResponseEntity.ok(orchestrationBridgeService.answer(projectId, changeRequestId, member.companyMemberId(), request));
+    }
+
+    @PostMapping("/final-review")
+    public ResponseEntity<OrchestrationView> review(@PathVariable UUID projectId,
+            @PathVariable UUID changeRequestId, CurrentMember member,
+            @jakarta.validation.Valid @RequestBody com.weave.run.dto.orchestration.OrchestrationDtos.ReviewRequest request) {
+        return ResponseEntity.ok(orchestrationBridgeService.review(projectId, changeRequestId, member.companyMemberId(), request));
+    }
+
+    @PostMapping("/resume")
+    public ResponseEntity<OrchestrationView> resume(@PathVariable UUID projectId,
+            @PathVariable UUID changeRequestId, CurrentMember member,
+            @jakarta.validation.Valid @RequestBody com.weave.run.dto.orchestration.OrchestrationDtos.ResumeRequest request) {
+        return ResponseEntity.ok(orchestrationBridgeService.resume(projectId, changeRequestId, member.companyMemberId(), request));
     }
 }

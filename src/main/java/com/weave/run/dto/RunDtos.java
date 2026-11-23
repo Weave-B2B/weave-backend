@@ -49,10 +49,29 @@ public final class RunDtos {
         }
     }
 
-    /** AI RunInputs(agent1_input, rate_card_id, pm_review)와 같은 모양. */
+    /** 계산 컨텍스트(단가표 UUID·엑셀 원본 버전/해시) 갱신 요청. 최초 REQUEST_INPUT은 보존한다. */
+    @JsonNaming(PropertyNamingStrategies.SnakeCaseStrategy.class)
+    public record UpdateCalculationContextRequest(
+            @NotNull @PositiveOrZero Long expectedStateRevision,
+            @NotBlank String operationId,
+            @NotBlank String rateCardId,
+            UUID workbookDocumentVersionId,
+            String workbookSha256,
+            String reason,
+            @NotNull UUID updatedBy
+    ) {
+    }
+
+    /** AI RunInputs(agent1_input, rate_card_id, pm_review, calculation_context)와 같은 모양. */
     @JsonNaming(PropertyNamingStrategies.SnakeCaseStrategy.class)
     public record RunInputsView(UUID runId, JsonNode agent1Input, String rateCardId, JsonNode pmReview,
-                                Integer pmReviewRevision) {
+                                Integer pmReviewRevision, JsonNode calculationContext,
+                                Integer calculationContextRevision) {
+
+        public RunInputsView(UUID runId, JsonNode agent1Input, String rateCardId, JsonNode pmReview,
+                             Integer pmReviewRevision) {
+            this(runId, agent1Input, rateCardId, pmReview, pmReviewRevision, null, null);
+        }
     }
 
     @JsonNaming(PropertyNamingStrategies.SnakeCaseStrategy.class)

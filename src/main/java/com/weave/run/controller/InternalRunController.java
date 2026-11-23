@@ -13,6 +13,7 @@ import com.weave.run.dto.RunDtos.SubmitInputRequest;
 import com.weave.run.dto.RunDtos.RunStateView;
 import com.weave.run.dto.RunDtos.StartAgentRequest;
 import com.weave.run.dto.RunDtos.StateChangeReceipt;
+import com.weave.run.dto.RunDtos.UpdateCalculationContextRequest;
 import com.weave.run.service.RunStateService;
 import jakarta.validation.Valid;
 import java.util.UUID;
@@ -94,6 +95,14 @@ public class InternalRunController {
     public RunInputsView getInputs(@RequestHeader(value = ACTOR_HEADER, required = false) String actor,
                                    @PathVariable UUID runId) {
         return service.getInputs(actor(actor), runId);
+    }
+
+    @PostMapping("/{runId}/calculation-context")
+    public StateChangeReceipt updateCalculationContext(
+            @RequestHeader(value = ACTOR_HEADER, required = false) String actor,
+            @PathVariable UUID runId,
+            @Valid @RequestBody UpdateCalculationContextRequest request) {
+        return service.updateCalculationContext(actor(actor), runId, request);
     }
 
     @GetMapping("/{runId}/results/{resultId}")
