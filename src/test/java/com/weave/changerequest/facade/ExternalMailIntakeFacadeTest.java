@@ -341,4 +341,83 @@ class ExternalMailIntakeFacadeTest {
         assertThat(ctx.messages()).extracting(m -> m.text())
                 .containsExactly("검색 필터와 영문 상세페이지 추가 요청.", "두 번째 메일 원문");
     }
+
+    /** 최신 원문의 이전 분석이 기존 항목을 수정한 결과 (predecessor 하나) */
+    private RequestItem updatedFrom(RequestSource latest, RequestItem predecessor, String content) {
+        UUID predecessorId = predecessor.getRequestItemId();
+        RequestItem item = item(latest, "function", "feature_change", content);
+        List<UUID> parents = List.of(predecessorId);
+        when(item.getPredecessorItemIds()).thenReturn(parents);
+        when(itemRepo.findById(predecessorId)).thenReturn(Optional.of(predecessor));
+        return item;
+    }
+
+    @Test
+    @DisplayName("회신 재분석: 이전 분석이 수정한 항목은 수정 전 내용으로 맥락에 넣는다 (원래 항목이 사라지지 않음)")
+    void reanalysisContextRestoresUpdatedItem() {
+        RequestSource older = source("m1", "첫 메일");
+        RequestSource latest = source("m2", "이번 회신");
+        when(sourceRepo.findAllByChangeRequestId(crId)).thenReturn(List.of(older, latest));
+        RequestItem english = item(older, "function", "feature_add", "영문 상세페이지 추가 — 상품명·설명 영어 표시");
+        RequestItem updated = updatedFrom(latest, english, "영문 상세페이지 — 언어 선택 전환");
+        RequestItem fresh = item(latest, "question", null, "이 회신에서 새로 나온 질문");
+        when(itemRepo.findAllForReview(reviewId)).thenReturn(List.of(updated, fresh));   // english는 이미 retire
+
+        var ctx = facade.getThreadContext(crId, reviewId).orElseThrow();
+
+        assertThat(ctx.items()).hasSize(1);
+        assertThat(ctx.items().get(0).requestItemId()).isEqualTo(updated.getRequestItemId()); // 현재 항목 ID로 지정
+        assertThat(ctx.items().get(0).content()).isEqualTo("영문 상세페이지 추가 — 상품명·설명 영어 표시");
+    }
+
+    @Test
+    @DisplayName("회신 재분석 반영: 언급 없으면 수정 전 내용으로 되돌리고, 다시 UPDATE하면 현재 항목을 잇는다")
+    void reanalysisApplyRestoresOrUpdates() {
+        RequestSource older = source("m1", "첫 메일");
+        RequestSource latest = mock(RequestSource.class);
+        when(latest.getRequestSourceId()).thenReturn(sourceId);
+        RequestItem english = item(older, "function", "feature_add", "영문 상세페이지 추가");
+        RequestItem updated = updatedFrom(latest, english, "영문 상세페이지 — 언어 선택 전환");
+        when(itemRepo.findAllForReview(reviewId)).thenReturn(List.of(updated));
+
+        // 1) 이번 분석이 해당 항목을 언급하지 않음 → 수정 전 내용·근거 원문으로 되돌린다
+        facade.applyThreadItems(projectId, crId, reviewId, actor, 3L, sourceId, "회신", List.of());
+        ArgumentCaptor<SaveRequestItemsRequest> captor = ArgumentCaptor.forClass(SaveRequestItemsRequest.class);
+        verify(itemService).save(eq(projectId), eq(crId), eq(reviewId), eq(actor), captor.capture());
+        SaveRequestItemsRequest.Item restored = captor.getValue().items().get(0);
+        assertThat(restored.requestItemId()).isEqualTo(updated.getRequestItemId());
+        assertThat(restored.content()).isEqualTo("영문 상세페이지 추가");
+        assertThat(restored.requestSourceId()).isEqualTo(older.getRequestSourceId());
+        assertThat(restored.changeKind()).isEqualTo("feature_add");
+
+        // 2) 다시 UPDATE → 현재 항목을 잇는 새 항목
+        var again = new SaveRequestItemsRequest.Item(null, "function", "영문 상세페이지 — 상품명·설명 영어, 언어 선택 전환",
+                sourceId, 0, 5, List.of(), "feature_add");
+        facade.applyThreadItems(projectId, crId, reviewId, actor, 4L, sourceId, "회신", List.of(
+                new com.weave.changerequest.dto.ThreadItemChange(
+                        com.weave.changerequest.dto.ThreadItemChange.Action.UPDATE, updated.getRequestItemId(), again)));
+        verify(itemService, org.mockito.Mockito.times(2)).save(eq(projectId), eq(crId), eq(reviewId), eq(actor),
+                captor.capture());
+        List<SaveRequestItemsRequest.Item> saved = captor.getValue().items();
+        assertThat(saved).hasSize(1);
+        assertThat(saved.get(0).requestItemId()).isNull();
+        assertThat(saved.get(0).predecessorItemIds()).containsExactly(updated.getRequestItemId());
+    }
+
+    @Test
+    @DisplayName("같은 회신을 여러 번 재분석해도 회신 분석 전의 원래 항목까지 거슬러 올라간다")
+    void reanalysisFollowsPredecessorChain() {
+        RequestSource older = source("m1", "첫 메일");
+        RequestSource latest = source("m2", "이번 회신");
+        when(sourceRepo.findAllByChangeRequestId(crId)).thenReturn(List.of(older, latest));
+        RequestItem english = item(older, "function", "feature_add", "원래 항목");
+        RequestItem first = updatedFrom(latest, english, "1차 수정");
+        RequestItem second = updatedFrom(latest, first, "2차 수정");
+        when(itemRepo.findAllForReview(reviewId)).thenReturn(List.of(second));
+
+        var ctx = facade.getThreadContext(crId, reviewId).orElseThrow();
+
+        assertThat(ctx.items()).extracting(i -> i.content()).containsExactly("원래 항목");
+        assertThat(ctx.items().get(0).requestItemId()).isEqualTo(second.getRequestItemId());
+    }
 }
