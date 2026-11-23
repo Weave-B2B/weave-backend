@@ -10,6 +10,9 @@ import com.weave.global.exception.BusinessException;
 import com.weave.global.exception.GlobalErrorCode;
 import com.weave.changerequest.facade.ChangeRequestFacade;
 import com.weave.common.facade.CommonFacade;
+import com.weave.global.util.BusinessTime;
+import com.weave.project.dto.RateCardResponse;
+import com.weave.project.facade.ProjectFacade;
 import com.weave.run.config.InternalRunProperties;
 import com.weave.run.dto.RunDtos.AgentStateView;
 import com.weave.run.dto.RunDtos.CommitResultRequest;
@@ -24,6 +27,7 @@ import com.weave.run.dto.RunDtos.SubmitInputRequest;
 import com.weave.run.dto.RunDtos.RunStateView;
 import com.weave.run.dto.RunDtos.StartAgentRequest;
 import com.weave.run.dto.RunDtos.StateChangeReceipt;
+import com.weave.run.dto.RunDtos.UpdateCalculationContextRequest;
 import com.weave.run.entity.AgentType;
 import com.weave.run.entity.AnalysisRun;
 import com.weave.run.entity.AnalysisRunAgent;
@@ -36,6 +40,7 @@ import com.weave.run.entity.RunResult;
 import com.weave.run.exception.RunErrorCode;
 import com.weave.run.exception.RunStateException;
 import com.weave.run.repository.AnalysisRunRepository;
+import com.weave.run.repository.RunCoordinationRepository;
 import com.weave.run.repository.RunOperationRepository;
 import com.weave.run.repository.RunInputRepository;
 import com.weave.run.repository.RunReviewResolutionRepository;
@@ -49,6 +54,8 @@ import java.util.HexFormat;
 import java.util.LinkedHashMap;
 import java.util.Map;
 import java.util.UUID;
+import org.springframework.beans.factory.ObjectProvider;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -65,6 +72,7 @@ public class RunStateService {
     private static final String REVIEW = "REQUEST_REVIEW";
     private static final String RESOLVE = "RESOLVE_REVIEW";
     private static final String INPUT = "SUBMIT_INPUT";
+    private static final String CALC_CONTEXT = "UPDATE_CALCULATION_CONTEXT";
 
     private final AnalysisRunRepository runs;
     private final RunResultRepository results;
@@ -77,6 +85,8 @@ public class RunStateService {
     private final ObjectMapper objectMapper;
     private final ObjectMapper canonicalMapper;
     private final Clock clock;
+    private final ObjectProvider<RunCoordinationRepository> coordinationsProvider;
+    private final ObjectProvider<ProjectFacade> projectFacadeProvider;
 
     public RunStateService(AnalysisRunRepository runs, RunResultRepository results,
                            RunOperationRepository operations,
@@ -84,6 +94,19 @@ public class RunStateService {
                            CommonFacade commonFacade,
                            ChangeRequestFacade changeRequestFacade, InternalRunProperties properties,
                            ObjectMapper objectMapper, Clock clock) {
+        this(runs, results, operations, resolutions, inputs, commonFacade, changeRequestFacade,
+                properties, objectMapper, clock, null, null);
+    }
+
+    @Autowired
+    public RunStateService(AnalysisRunRepository runs, RunResultRepository results,
+                           RunOperationRepository operations,
+                           RunReviewResolutionRepository resolutions, RunInputRepository inputs,
+                           CommonFacade commonFacade,
+                           ChangeRequestFacade changeRequestFacade, InternalRunProperties properties,
+                           ObjectMapper objectMapper, Clock clock,
+                           ObjectProvider<RunCoordinationRepository> coordinationsProvider,
+                           ObjectProvider<ProjectFacade> projectFacadeProvider) {
         this.runs = runs;
         this.results = results;
         this.operations = operations;
@@ -97,6 +120,8 @@ public class RunStateService {
                 .configure(SerializationFeature.ORDER_MAP_ENTRIES_BY_KEYS, true)
                 .configure(com.fasterxml.jackson.databind.MapperFeature.SORT_PROPERTIES_ALPHABETICALLY, true);
         this.clock = clock;
+        this.coordinationsProvider = coordinationsProvider;
+        this.projectFacadeProvider = projectFacadeProvider;
     }
 
     /** 변경요청당 Run은 하나다. 이미 있으면 그대로 돌려준다(멱등). */
@@ -252,6 +277,100 @@ public class RunStateService {
                 });
     }
 
+    /**
+     * 계산 컨텍스트(단가표 UUID·엑셀 원본 버전/해시)를 새 리비전으로 갱신한다.
+     * 최초 REQUEST_INPUT은 불변 이력으로 보존하고, Agent 3 결과를 stale 처리하며 미승인 최종 검토 번들을 무효화한다.
+     */
+    @Transactional
+    public StateChangeReceipt updateCalculationContext(UUID actorMemberId, UUID runId,
+                                                       UpdateCalculationContextRequest request) {
+        if (!actorMemberId.equals(request.updatedBy())) {
+            throw new BusinessException(GlobalErrorCode.FORBIDDEN, "updated_by가 요청 사용자와 다릅니다.");
+        }
+        return write(actorMemberId, runId, request.operationId(), CALC_CONTEXT, digest(CALC_CONTEXT, request),
+                request.expectedStateRevision(), (run) -> {
+                    if (run.getStatus() == RunStatus.COMPLETED) {
+                        throw new RunStateException(RunErrorCode.INVALID_STATE_TRANSITION,
+                                "완료된 Run의 단가표는 변경할 수 없습니다. 새 검토 버전에서 재산정해 주세요.");
+                    }
+                    if (run.getAgents().stream().anyMatch(a -> a.getStatus() == com.weave.run.entity.AgentStatus.RUNNING)) {
+                        throw new RunStateException(RunErrorCode.INVALID_STATE_TRANSITION,
+                                "에이전트가 실행 중입니다. 현재 실행이 끝난 뒤 재산정해주세요.");
+                    }
+                    String rateCardId = request.rateCardId().trim();
+                    ProjectFacade projectFacade = projectFacadeProvider == null
+                            ? null : projectFacadeProvider.getIfAvailable();
+                    if (projectFacade != null) {
+                        UUID rateCardUuid;
+                        try {
+                            rateCardUuid = UUID.fromString(rateCardId);
+                        } catch (IllegalArgumentException e) {
+                            throw new RunStateException(RunErrorCode.INVALID_STATE_TRANSITION,
+                                    "단가표는 실제 프로젝트 단가표 UUID여야 합니다: " + rateCardId);
+                        }
+                        RateCardResponse card = projectFacade.findRateCardById(run.getProjectId(), rateCardUuid)
+                                .orElseThrow(() -> new RunStateException(RunErrorCode.INVALID_STATE_TRANSITION,
+                                        "프로젝트에 속한 단가표를 찾을 수 없습니다: " + rateCardId));
+                        if (card.rateEffectiveDate() != null
+                                && card.rateEffectiveDate().isAfter(BusinessTime.today())) {
+                            throw new RunStateException(RunErrorCode.INVALID_STATE_TRANSITION,
+                                    "적용 시작일이 미래인 예약 단가표는 현재 산정에 사용할 수 없습니다.");
+                        }
+                        String sourceHash = request.workbookSha256();
+                        if ((request.workbookDocumentVersionId() == null) != (sourceHash == null || sourceHash.isBlank())) {
+                            throw new RunStateException(RunErrorCode.INVALID_STATE_TRANSITION,
+                                    "엑셀 원본 버전과 해시는 함께 지정해야 합니다.");
+                        }
+                        projectFacade.assertImpactWorkbookCurrent(run.getProjectId(),
+                                request.workbookDocumentVersionId(), sourceHash == null ? null : sourceHash.trim());
+                    }
+
+                    OffsetDateTime now = now();
+                    ObjectNode payload = objectMapper.createObjectNode();
+                    payload.put("rate_card_id", rateCardId);
+                    if (request.workbookDocumentVersionId() != null) {
+                        payload.put("workbook_document_version_id", request.workbookDocumentVersionId().toString());
+                    } else {
+                        payload.putNull("workbook_document_version_id");
+                    }
+                    if (request.workbookSha256() != null && !request.workbookSha256().isBlank()) {
+                        payload.put("workbook_sha256", request.workbookSha256().trim());
+                    } else {
+                        payload.putNull("workbook_sha256");
+                    }
+                    payload.put("reason", request.reason() == null ? "" : request.reason());
+                    payload.put("updated_by", request.updatedBy().toString());
+                    payload.put("updated_at", now.toString());
+
+                    String json = serialize(payload);
+                    requirePayloadSize(json);
+                    int next = inputs.findFirstByRunIdAndKindOrderByInputRevisionDesc(runId, RunInput.CALCULATION_CONTEXT)
+                            .map(i -> i.getInputRevision() + 1).orElse(1);
+                    inputs.save(RunInput.of(runId, RunInput.CALCULATION_CONTEXT, next, json,
+                            request.updatedBy(), request.operationId(), now));
+
+                    // Agent 1·2는 유지하고 Agent 3만 재산정 대상으로 표시하며 기존 최종 검토 번들을 무효화한다.
+                    run.markAgentStale(AgentType.AGENT3);
+                    if (run.getStatus() == RunStatus.WAITING_PM_REVIEW) {
+                        run.setRunStatus(RunStatus.RUNNING);
+                        run.clearPendingReview(now);
+                    }
+                    run.recordInput(now);
+
+                    RunCoordinationRepository coordRepo = coordinationsProvider == null
+                            ? null : coordinationsProvider.getIfAvailable();
+                    if (coordRepo != null) {
+                        coordRepo.findByRunId(runId).ifPresent(coord -> {
+                            if (coord.getReviewBundle() != null) {
+                                coord.update(coord.getCoordinationState(), coord.getExecutionLeases(), null, now);
+                            }
+                        });
+                    }
+                    return new StateChangeReceipt(runId, request.operationId(), run.getStateRevision(),
+                            run.getStatus(), null, null, false);
+                });
+    }
+
     @Transactional(readOnly = true)
     public RunInputsView getInputs(UUID actorMemberId, UUID runId) {
         AnalysisRun run = runs.findSnapshot(runId)
@@ -262,9 +381,16 @@ public class RunStateService {
                         "Run의 최초 입력이 저장되어 있지 않습니다: " + runId));
         ObjectNode body = parse(request.getPayload());
         var review = inputs.findFirstByRunIdAndKindOrderByInputRevisionDesc(runId, RunInput.PM_REVIEW);
-        return new RunInputsView(runId, body.get("agent1_input"), body.path("rate_card_id").asText(null),
+        var calcContext = inputs.findFirstByRunIdAndKindOrderByInputRevisionDesc(runId, RunInput.CALCULATION_CONTEXT);
+        ObjectNode calcContextNode = calcContext.map(c -> parse(c.getPayload())).orElse(null);
+        String effectiveRateCardId = calcContextNode != null && !calcContextNode.path("rate_card_id").asText("").isBlank()
+                ? calcContextNode.path("rate_card_id").asText()
+                : body.path("rate_card_id").asText(null);
+        return new RunInputsView(runId, body.get("agent1_input"), effectiveRateCardId,
                 review.map(r -> (JsonNode) parse(r.getPayload())).orElse(null),
-                review.map(RunInput::getInputRevision).orElse(null));
+                review.map(RunInput::getInputRevision).orElse(null),
+                calcContextNode,
+                calcContext.map(RunInput::getInputRevision).orElse(null));
     }
 
     @Transactional(readOnly = true)

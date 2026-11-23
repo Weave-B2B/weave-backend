@@ -200,6 +200,21 @@ public class EstimateCalculationService {
         if (requireConfirmedPolicy() && pricing.path("provisional").asBoolean(true)) {
             throw invalid("계산 정책과 경비를 확정한 후 승인해주세요.");
         }
+        String projectIdText = pricing.path("inputs").path("project_id").asText("");
+        String usedRateCardId = pricing.path("rate_card_id").asText("");
+        if (!projectIdText.isBlank() && !usedRateCardId.isBlank()) {
+            try {
+                UUID projectId = UUID.fromString(projectIdText);
+                UUID usedId = UUID.fromString(usedRateCardId);
+                projectFacade.findCurrentRateCard(projectId).ifPresent(current -> {
+                    if (!current.rateCardVersionId().equals(usedId)) {
+                        throw invalid("프로젝트의 유효 단가표가 변경되었습니다. 새 단가표로 재산정 후 문서를 다시 생성해주세요.");
+                    }
+                });
+            } catch (IllegalArgumentException ignored) {
+                // 합성/로컬 비-UUID 스냅샷은 정책 검증만 유지
+            }
+        }
     }
 
     private CalculationResponse run(RateCardInput card, List<LineInput> lines, AdjustmentsInput adjustments,

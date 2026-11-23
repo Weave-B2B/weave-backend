@@ -124,4 +124,37 @@ public class AiOrchestrationClient {
             throw new BusinessException(GlobalErrorCode.INTERNAL_ERROR, "AI Supervisor 조회 실패: " + e.getMessage());
         }
     }
+    public SupervisorViewResponse answerSupervisor(UUID actorMemberId, String runId,
+            com.weave.run.dto.orchestration.OrchestrationDtos.SupervisorAnswerPayload payload) {
+        return postSupervisor(actorMemberId, runId, "answers", payload);
+    }
+
+    public SupervisorViewResponse reviewSupervisor(UUID actorMemberId, String runId,
+            com.weave.run.dto.orchestration.OrchestrationDtos.SupervisorReviewPayload payload) {
+        return postSupervisor(actorMemberId, runId, "final-review", payload);
+    }
+
+    public SupervisorViewResponse resumeSupervisor(UUID actorMemberId, String runId,
+            com.weave.run.dto.orchestration.OrchestrationDtos.SupervisorResumePayload payload) {
+        return postSupervisor(actorMemberId, runId, "resume", payload);
+    }
+
+    private SupervisorViewResponse postSupervisor(UUID actorMemberId, String runId, String action, Object payload) {
+        try {
+            return restClient.post().uri("/api/v2/runs/{runId}/supervisor/{action}", runId, action)
+                    .header(ACTOR_HEADER, actorMemberId.toString())
+                    .contentType(MediaType.APPLICATION_JSON).accept(MediaType.APPLICATION_JSON)
+                    .body(payload).retrieve().body(SupervisorViewResponse.class);
+        } catch (org.springframework.web.client.RestClientResponseException e) {
+            if (e.getStatusCode().value() == 409) {
+                throw new BusinessException(GlobalErrorCode.CONFLICT, "실행 상태가 변경되었습니다. 최신 상태를 확인해주세요.");
+            }
+            if (e.getStatusCode().value() == 403) {
+                throw new BusinessException(GlobalErrorCode.FORBIDDEN);
+            }
+            throw new BusinessException(GlobalErrorCode.INTERNAL_ERROR, "AI 검토 요청 실패: " + action);
+        } catch (RestClientException e) {
+            throw new BusinessException(GlobalErrorCode.INTERNAL_ERROR, "AI 서버에 연결하지 못했습니다: " + action);
+        }
+    }
 }

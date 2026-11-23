@@ -21,6 +21,7 @@ public class RunInput {
 
     public static final String REQUEST_INPUT = "REQUEST_INPUT";
     public static final String PM_REVIEW = "PM_REVIEW";
+    public static final String CALCULATION_CONTEXT = "CALCULATION_CONTEXT";
 
     @Id
     @GeneratedValue(strategy = GenerationType.UUID)
@@ -30,7 +31,7 @@ public class RunInput {
     @Column(name = "run_id", nullable = false, updatable = false)
     private UUID runId;
 
-    @Column(name = "kind", nullable = false, updatable = false, length = 20)
+    @Column(name = "kind", nullable = false, updatable = false, length = 40)
     private String kind;
 
     @Column(name = "input_revision", nullable = false, updatable = false)

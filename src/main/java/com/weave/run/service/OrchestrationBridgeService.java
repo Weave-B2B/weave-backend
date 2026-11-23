@@ -10,13 +10,27 @@ import com.weave.common.ai.dto.agent1.Agent1Request;
 import com.weave.common.facade.CommonFacade;
 import com.weave.global.exception.BusinessException;
 import com.weave.global.exception.GlobalErrorCode;
+import com.weave.global.util.BusinessTime;
+import com.weave.project.dto.RateCardResponse;
+import com.weave.project.facade.ProjectFacade;
 import com.weave.run.client.AiOrchestrationClient;
+import com.weave.run.dto.RunDtos.RunInputsView;
+import com.weave.run.dto.RunDtos.StateChangeReceipt;
+import com.weave.run.dto.RunDtos.UpdateCalculationContextRequest;
 import com.weave.run.dto.orchestration.OrchestrationDtos.CreateRunPayload;
 import com.weave.run.dto.orchestration.OrchestrationDtos.OrchestrationView;
+import com.weave.run.dto.orchestration.OrchestrationDtos.RecalculateRequest;
 import com.weave.run.dto.orchestration.OrchestrationDtos.SupervisorViewResponse;
 import com.weave.run.dto.orchestration.OrchestrationDtos.TriggerRequest;
+import com.weave.run.dto.orchestration.OrchestrationDtos.AnswerRequest;
+import com.weave.run.dto.orchestration.OrchestrationDtos.ReviewRequest;
+import com.weave.run.dto.orchestration.OrchestrationDtos.ResumeRequest;
+import com.weave.run.dto.orchestration.OrchestrationDtos.SupervisorAnswerPayload;
+import com.weave.run.dto.orchestration.OrchestrationDtos.SupervisorReviewPayload;
+import com.weave.run.dto.orchestration.OrchestrationDtos.SupervisorResumePayload;
 import com.weave.run.entity.AnalysisRun;
 import com.weave.run.entity.RunResult;
+import com.weave.run.entity.RunStatus;
 import com.weave.run.repository.AnalysisRunRepository;
 import com.weave.run.repository.RunResultRepository;
 import java.util.ArrayList;
@@ -30,6 +44,7 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.transaction.annotation.Propagation;
 
 /**
  * 프론트엔드와 AI 서버 간의 오케스트레이션(Agent 1 -> Agent 2 -> Agent 3)을 조율하고 트리거하는 브릿지 서비스.
@@ -39,35 +54,36 @@ import org.springframework.transaction.annotation.Transactional;
 public class OrchestrationBridgeService {
 
     private static final Logger log = LoggerFactory.getLogger(OrchestrationBridgeService.class);
-    private static final String DEFAULT_RATE_CARD = "RC-SYNTH-2026H2-v1";
 
     private final ChangeRequestFacade changeRequestFacade;
     private final AnalysisRunRepository analysisRunRepository;
     private final RunResultRepository runResultRepository;
     private final CommonFacade commonFacade;
+    private final ProjectFacade projectFacade;
+    private final RunStateService runStateService;
     private final AiOrchestrationClient aiOrchestrationClient;
     private final ObjectMapper objectMapper;
 
     /**
      * 오케스트레이션 시작/실행 트리거
      */
-    @Transactional
+    @Transactional(propagation = Propagation.NOT_SUPPORTED)
     public OrchestrationView startOrchestration(
             UUID projectId,
             UUID changeRequestId,
             UUID actorMemberId,
             TriggerRequest request
     ) {
-        validateAccess(projectId, changeRequestId, actorMemberId);
+        validateAnalysisAccess(projectId, changeRequestId, actorMemberId);
 
         ChangeRequestSourceContext cr = changeRequestFacade.getLatestSourceContext(changeRequestId);
         if (!cr.hasSource()) {
             throw new BusinessException(GlobalErrorCode.INVALID_INPUT, "원문(RequestSource)이 없는 변경 요청은 분석할 수 없습니다.");
         }
 
-        String rateCardId = (request != null && request.rateCardId() != null && !request.rateCardId().isBlank())
-                ? request.rateCardId().trim()
-                : DEFAULT_RATE_CARD;
+        RateCardResponse effectiveRateCard = resolveEffectiveRateCard(
+                projectId, request == null ? null : request.rateCardId());
+        String rateCardId = effectiveRateCard.rateCardVersionId().toString();
 
         // 1. AI 서버 POST /api/v2/runs 호출하여 Run 생성 또는 기존 확인
         CreateRunPayload createPayload = new CreateRunPayload(
@@ -88,20 +104,114 @@ public class OrchestrationBridgeService {
         JsonNode runState = aiOrchestrationClient.createRun(actorMemberId, createPayload);
         String runIdStr = runState.path("run_id").asText();
         int revision = runState.path("state_revision").asInt(0);
+        UUID runId = UUID.fromString(runIdStr);
+
+        // 기존 미완료 Run의 계산 컨텍스트가 현재 단가표와 다르면 명시적 계산 컨텍스트 리비전을 추가한다.
+        Optional<AnalysisRun> existingRun = analysisRunRepository.findById(runId);
+        if (existingRun.isPresent() && existingRun.get().getStatus() != RunStatus.COMPLETED) {
+            RunInputsView currentInputs = runStateService.getInputs(actorMemberId, runId);
+            if (currentInputs.calculationContext() == null || !rateCardId.equals(currentInputs.rateCardId())) {
+                revision = applyCalculationContextUpdate(projectId, runId, actorMemberId,
+                        existingRun.get().getStateRevision(), rateCardId, "현재 유효 단가표 반영");
+            }
+        }
 
         // 2. 자동 실행 또는 단계 실행
         SupervisorViewResponse supervisorView;
         boolean autoExecute = request == null || request.autoExecute();
         if (autoExecute) {
-            log.info("오케스트레이션 전체 자동 실행 시작: runId={}", runIdStr);
+            log.info("오케스트레이션 전체 자동 실행 시작: runId={}, rateCardId={}", runIdStr, rateCardId);
             supervisorView = aiOrchestrationClient.executeSupervisor(actorMemberId, runIdStr, revision);
         } else {
-            log.info("오케스트레이션 1단계 실행 시작: runId={}", runIdStr);
+            log.info("오케스트레이션 1단계 실행 시작: runId={}, rateCardId={}", runIdStr, rateCardId);
             supervisorView = aiOrchestrationClient.stepSupervisor(actorMemberId, runIdStr, revision);
         }
 
-        UUID runId = UUID.fromString(runIdStr);
         return buildOrchestrationView(runId, supervisorView);
+    }
+
+    /**
+     * 새 유효 단가표(또는 지정 단가표)와 현재 승인 엑셀로 기존 Run의 계산 컨텍스트를 갱신하고 재산정한다.
+     * Agent 1·2 결과는 그대로 재사용하며 Agent 3·문서 생성만 다시 수행한다.
+     */
+    @Transactional(propagation = Propagation.NOT_SUPPORTED)
+    public OrchestrationView recalculateWithRateCard(
+            UUID projectId,
+            UUID changeRequestId,
+            UUID actorMemberId,
+            RecalculateRequest request
+    ) {
+        validateAnalysisAccess(projectId, changeRequestId, actorMemberId);
+
+        AnalysisRun run = analysisRunRepository.findByChangeRequestId(changeRequestId)
+                .orElseThrow(() -> new BusinessException(GlobalErrorCode.NOT_FOUND,
+                        "해당 변경 요청의 분석 Run이 존재하지 않습니다."));
+        if (!run.getProjectId().equals(projectId)) {
+            throw new BusinessException(GlobalErrorCode.NOT_FOUND, "프로젝트에 속하지 않는 분석 Run입니다.");
+        }
+        RateCardResponse effectiveRateCard = resolveEffectiveRateCard(
+                projectId, request == null ? null : request.rateCardId());
+        String rateCardId = effectiveRateCard.rateCardVersionId().toString();
+        String reason = request != null && request.reason() != null && !request.reason().isBlank()
+                ? request.reason().trim()
+                : "새 단가표로 재산정";
+
+        int nextRevision = applyCalculationContextUpdate(
+                projectId, run.getRunId(), actorMemberId, run.getStateRevision(), rateCardId, reason);
+
+        boolean autoExecute = request == null || !Boolean.FALSE.equals(request.autoExecute());
+        SupervisorViewResponse supervisorView = autoExecute
+                ? aiOrchestrationClient.executeSupervisor(actorMemberId, run.getRunId().toString(), nextRevision)
+                : aiOrchestrationClient.stepSupervisor(actorMemberId, run.getRunId().toString(), nextRevision);
+        return buildOrchestrationView(run.getRunId(), supervisorView);
+    }
+
+    private int applyCalculationContextUpdate(
+            UUID projectId,
+            UUID runId,
+            UUID actorMemberId,
+            long expectedRevision,
+            String rateCardId,
+            String reason
+    ) {
+        var workbook = projectFacade.findCurrentImpactWorkbook(projectId).orElse(null);
+        StateChangeReceipt receipt = runStateService.updateCalculationContext(
+                actorMemberId,
+                runId,
+                new UpdateCalculationContextRequest(
+                        expectedRevision,
+                        "calc-ctx-" + UUID.randomUUID(),
+                        rateCardId,
+                        workbook == null ? null : workbook.documentVersionId(),
+                        workbook == null ? null : workbook.sha256(),
+                        reason,
+                        actorMemberId
+                )
+        );
+        return (int) receipt.stateRevision();
+    }
+
+    private RateCardResponse resolveEffectiveRateCard(UUID projectId, String requestedRateCardId) {
+        if (requestedRateCardId != null && !requestedRateCardId.isBlank()) {
+            UUID rateCardUuid;
+            try {
+                rateCardUuid = UUID.fromString(requestedRateCardId.trim());
+            } catch (IllegalArgumentException e) {
+                throw new BusinessException(GlobalErrorCode.INVALID_INPUT,
+                        "단가표는 실제 프로젝트 단가표 UUID로 지정해야 합니다: " + requestedRateCardId);
+            }
+            RateCardResponse card = projectFacade.findRateCardById(projectId, rateCardUuid)
+                    .orElseThrow(() -> new BusinessException(GlobalErrorCode.CONFLICT,
+                            "프로젝트에 속한 단가표를 찾을 수 없습니다: " + requestedRateCardId));
+            if (card.rateEffectiveDate() != null && card.rateEffectiveDate().isAfter(BusinessTime.today())) {
+                throw new BusinessException(GlobalErrorCode.CONFLICT,
+                        "적용 시작일(" + card.rateEffectiveDate() + ")이 미래인 예약 단가표는 현재 산정에 사용할 수 없습니다.");
+            }
+            return card;
+        }
+        return projectFacade.findCurrentRateCard(projectId)
+                .orElseThrow(() -> new BusinessException(GlobalErrorCode.CONFLICT,
+                        "프로젝트에 유효한 현재 단가표가 없습니다. 단가표를 먼저 등록하세요."));
     }
 
     /**
@@ -124,14 +234,14 @@ public class OrchestrationBridgeService {
     /**
      * 1단계 실행 (Step)
      */
-    @Transactional
+    @Transactional(propagation = Propagation.NOT_SUPPORTED)
     public OrchestrationView step(
             UUID projectId,
             UUID changeRequestId,
             UUID actorMemberId,
             int expectedStateRevision
     ) {
-        validateAccess(projectId, changeRequestId, actorMemberId);
+        validateAnalysisAccess(projectId, changeRequestId, actorMemberId);
 
         AnalysisRun run = analysisRunRepository.findByChangeRequestId(changeRequestId)
                 .orElseThrow(() -> new BusinessException(GlobalErrorCode.NOT_FOUND, "해당 변경 요청의 분석 Run이 존재하지 않습니다."));
@@ -141,6 +251,62 @@ public class OrchestrationBridgeService {
         );
 
         return buildOrchestrationView(run.getRunId(), supervisorView);
+    }
+
+    @Transactional(propagation = Propagation.NOT_SUPPORTED)
+    public OrchestrationView answer(UUID projectId, UUID changeRequestId, UUID actor, AnswerRequest request) {
+        UUID runId = requireRun(projectId, changeRequestId, actor);
+        commonFacade.assertChangeRequestPermission(actor, projectId, ChangeRequestAction.ANALYZE);
+        var response = aiOrchestrationClient.answerSupervisor(actor, runId.toString(),
+                new SupervisorAnswerPayload(request.expectedStateRevision(), request.operationId(),
+                        request.questionId(), request.answer(), request.disposition()));
+        return buildOrchestrationView(runId, continueIfReady(actor, runId, response));
+    }
+
+    @Transactional(propagation = Propagation.NOT_SUPPORTED)
+    public OrchestrationView review(UUID projectId, UUID changeRequestId, UUID actor, ReviewRequest request) {
+        UUID runId = requireRun(projectId, changeRequestId, actor);
+        commonFacade.assertCanApprove(actor, projectId);
+        var current = aiOrchestrationClient.getSupervisorView(actor, runId.toString());
+        if (current.state() == null || current.state().stateRevision() != request.expectedStateRevision()
+                || current.reviewBundle() == null) {
+            throw new BusinessException(GlobalErrorCode.CONFLICT, "검토 대상이 변경되었습니다. 최신 결과를 확인해주세요.");
+        }
+        // 브라우저가 보낸 문안/금액으로 승인하지 않고 서버의 현재 검토 번들을 사용한다.
+        var response = aiOrchestrationClient.reviewSupervisor(actor, runId.toString(),
+                new SupervisorReviewPayload(request.expectedStateRevision(), request.operationId(),
+                        current.reviewBundle(), request.decision()));
+        return buildOrchestrationView(runId, response);
+    }
+
+    @Transactional(propagation = Propagation.NOT_SUPPORTED)
+    public OrchestrationView resume(UUID projectId, UUID changeRequestId, UUID actor, ResumeRequest request) {
+        UUID runId = requireRun(projectId, changeRequestId, actor);
+        commonFacade.assertChangeRequestPermission(actor, projectId, ChangeRequestAction.ANALYZE);
+        var response = aiOrchestrationClient.resumeSupervisor(actor, runId.toString(),
+                new SupervisorResumePayload(request.expectedStateRevision(), request.operationId()));
+        return buildOrchestrationView(runId, continueIfReady(actor, runId, response));
+    }
+
+    private SupervisorViewResponse continueIfReady(UUID actor, UUID runId, SupervisorViewResponse response) {
+        if ("ready".equals(response.status()) && response.state() != null
+                && "RUNNING".equals(response.state().status())) {
+            return aiOrchestrationClient.executeSupervisor(actor, runId.toString(), response.state().stateRevision());
+        }
+        return response;
+    }
+
+    private UUID requireRun(UUID projectId, UUID changeRequestId, UUID actor) {
+        validateAccess(projectId, changeRequestId, actor);
+        var run = analysisRunRepository.findByChangeRequestId(changeRequestId)
+                .orElseThrow(() -> new BusinessException(GlobalErrorCode.NOT_FOUND, "분석 Run이 없습니다."));
+        if (!run.getProjectId().equals(projectId)) throw new BusinessException(GlobalErrorCode.NOT_FOUND);
+        return run.getRunId();
+    }
+
+    private void validateAnalysisAccess(UUID projectId, UUID changeRequestId, UUID actorMemberId) {
+        validateAccess(projectId, changeRequestId, actorMemberId);
+        commonFacade.assertChangeRequestPermission(actorMemberId, projectId, ChangeRequestAction.ANALYZE);
     }
 
     private void validateAccess(UUID projectId, UUID changeRequestId, UUID actorMemberId) {
@@ -208,7 +374,7 @@ public class OrchestrationBridgeService {
         // 3) Agent 3 결과에서 공수/견적 요약 추출
         SupervisorViewResponse.AgentState a3State = supervisor.state() != null && supervisor.state().agents() != null
                 ? supervisor.state().agents().get("agent3") : null;
-        if (a3State != null && a3State.currentResultId() != null) {
+        if (a3State != null && a3State.currentResultId() != null && !a3State.stale()) {
             Optional<RunResult> a3Res = runResultRepository.findByRunIdAndResultId(runId, a3State.currentResultId());
             a3Res.ifPresent(r -> {
                 try {
@@ -218,6 +384,9 @@ public class OrchestrationBridgeService {
                     }
                     if (node.has("estimates")) {
                         estimateSummary.put("estimates", objectMapper.convertValue(node.get("estimates"), new TypeReference<List<Object>>() {}));
+                    }
+                    for (String field : List.of("pricing", "plan_detail", "impact_workbook")) {
+                        if (node.hasNonNull(field)) estimateSummary.put(field, objectMapper.convertValue(node.get(field), Object.class));
                     }
                 } catch (Exception e) {
                     log.warn("Agent 3 결과 파싱 실패: {}", e.getMessage());
