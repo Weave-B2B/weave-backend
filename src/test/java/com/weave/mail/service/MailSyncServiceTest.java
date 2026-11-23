@@ -47,6 +47,10 @@ class MailSyncServiceTest {
         assertThat(summary.outcomes()).containsEntry(Outcome.COLLECTED, 1).containsEntry(Outcome.DUPLICATE, 1);
         assertThat(c.getLastHistoryId()).isEqualTo(500L);
         verify(gmail).searchMessageIds(eq("rt"), eq("newer_than:3d"), anyLong());
+        // Gmail은 최신 메일부터 준다 → 오래된 메일(m2)부터 수집해야 회신이 원래 메일 뒤에 붙는다
+        var order = org.mockito.Mockito.inOrder(ingest);
+        order.verify(ingest).ingest(any(), eq("rt"), eq("m2"));
+        order.verify(ingest).ingest(any(), eq("rt"), eq("m1"));
     }
 
     @Test
