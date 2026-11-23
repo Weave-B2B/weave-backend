@@ -23,7 +23,7 @@ import org.junit.jupiter.api.Test;
 
 class WorkbookRateCardParserTest {
 
-    private static final Path TEMPLATES_DIR = Path.of("../weave-ai-agent/data/templates").toAbsolutePath().normalize();
+    private static final Path TEMPLATES_DIR = Path.of("src/test/resources/templates").toAbsolutePath().normalize();
 
     private static byte[] exampleBytes() throws IOException {
         return Files.readAllBytes(TEMPLATES_DIR.resolve("impact-workbook-example.xlsx"));

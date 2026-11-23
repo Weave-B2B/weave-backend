@@ -117,7 +117,7 @@ class RateCardImportPersistenceIntegrationTest {
         }
     }
 
-    private static final Path TEMPLATES_DIR = Path.of("../weave-ai-agent/data/templates").toAbsolutePath().normalize();
+    private static final Path TEMPLATES_DIR = Path.of("src/test/resources/templates").toAbsolutePath().normalize();
 
     @Autowired private ProjectRepository projectRepository;
     @Autowired private JobRoleRepository jobRoleRepository;
