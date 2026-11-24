@@ -12,6 +12,8 @@ import static org.mockito.Mockito.when;
 import com.weave.global.exception.BusinessException;
 import com.weave.mail.client.GmailApiClient;
 import com.weave.mail.entity.MailConnection;
+import com.weave.mail.entity.MailConnectionStatus;
+import com.weave.mail.exception.GmailTokenRevokedException;
 import com.weave.mail.repository.MailConnectionRepository;
 import com.weave.mail.service.MailIngestService.Outcome;
 import java.time.Clock;
@@ -51,6 +53,21 @@ class MailSyncServiceTest {
         var order = org.mockito.Mockito.inOrder(ingest);
         order.verify(ingest).ingest(any(), eq("rt"), eq("m2"));
         order.verify(ingest).ingest(any(), eq("rt"), eq("m1"));
+    }
+
+    @Test
+    void 토큰이_만료되면_사용자_해제와_구분해_EXPIRED로_바꾼다() {
+        UUID id = UUID.randomUUID();
+        MailConnection c = MailConnection.connect(UUID.randomUUID(), "pm@weave.io", "enc", OffsetDateTime.now(ZoneOffset.UTC));
+        c.synced(500L, OffsetDateTime.now(ZoneOffset.UTC));
+        when(repo.findForSync(id)).thenReturn(Optional.of(c));
+        when(cipher.decrypt("enc")).thenReturn("rt");
+        when(gmail.listAddedMessages("rt", 500L)).thenThrow(new GmailTokenRevokedException("invalid_grant"));
+
+        var summary = service.sync(id);
+
+        assertThat(summary.result()).isEqualTo("EXPIRED");
+        assertThat(c.getConnectionStatus()).isEqualTo(MailConnectionStatus.EXPIRED);
     }
 
     @Test

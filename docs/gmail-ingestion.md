@@ -23,7 +23,7 @@ Gmail ─watch─> Pub/Sub ─push─> POST /api/v1/mail/gmail/webhook (OIDC 검
 
 ## 스키마 (V6)
 
-- `request_source`: `external_message_id`(UNIQUE), `external_thread_id`(인덱스), `summary`(Agent 1 요약 1~3문장, 분해 때마다 갱신)
+- `request_source`: `external_message_id`(UNIQUE), `external_thread_id`(인덱스), `summary`(Agent 1 요약 1~3문장, 분해 때마다 갱신), `title`(Agent 1 목록용 제목 20자, V8·#115 — 변경요청 목록 `aiTitle`은 첫 메일 기준)
 - `mail_connection`: 구성원당 1개, refresh token은 AES-GCM 암호문, `last_history_id`, `watch_expires_at`
 - `mail_sender_rule`: (연결, 발신자) → 프로젝트. 발신자는 소문자 저장
 
@@ -59,6 +59,7 @@ Gmail ─watch─> Pub/Sub ─push─> POST /api/v1/mail/gmail/webhook (OIDC 검
 | `GMAIL_TOKEN_KEY_BASE64` | 32바이트 (`openssl rand -base64 32`). 바꾸면 전원 재연결 |
 | `GMAIL_PUBSUB_TOPIC` | 비우면 watch 없이 시작 historyId만 기록 (로컬) |
 | `GMAIL_PUSH_AUDIENCE` / `GMAIL_PUSH_SERVICE_ACCOUNT` | 웹훅 OIDC 검증 |
+| `GMAIL_REFRESH_TOKEN_TTL_DAYS` | Testing 상태 OAuth 앱이면 `7`. 응답 `tokenExpiresAt`으로 만료 안내. 정식 게시 후 비움 |
 
 GCP 준비: OAuth 동의 화면에 `gmail.readonly` + 테스트 사용자, 리디렉션 URI 등록, Pub/Sub 토픽에 `gmail-api-push@system.gserviceaccount.com` Publisher 권한.
 
@@ -74,3 +75,10 @@ GCP 준비: OAuth 동의 화면에 `gmail.readonly` + 테스트 사용자, 리�
 - 회신 맥락 분석은 ai-agent #72(`Agent1Input.thread_context·existing_items`, `Item.action·target_item_id`)와 함께 배포해야 동작한다. 먼저 배포된 backend는 첫 메일에 새 필드를 보내지 않아 이전 AI 서버와 호환
 - 로컬에서 V6을 V5(#59)보다 먼저 적용했다면, V5 머지 후 첫 기동만 `SPRING_FLYWAY_OUT_OF_ORDER=true`.
 - 현재 방식은 Agent 1이 분해·오케스트레이션에서 두 번 실행된다. 후속: Run의 Agent 1 결과를 `request_item`에 저장하고 `no_function_items`로 종결하는 구조로 전환.
+
+## 토큰 만료·재연결 (#115)
+
+- Testing 상태 앱은 refresh token이 발급 7일 뒤 만료된다. 기준은 `mail_connection.token_issued_at`(V9, 연결·재연결 시각)
+- 만료(`invalid_grant`)는 `EXPIRED`, 사용자가 해제하면 `REVOKED`. 다른 구성원은 `REVOKED` 연결만 넘겨받을 수 있다
+- 재연결 주소에 기존 계정을 `login_hint`로 넣는다
+- 같은 Gmail을 재연결하면(직전 상태가 `REVOKED`가 아닐 때) 커밋 후 비동기로 `resync(마지막 동기화 이후 일수+1, 최대 30)`

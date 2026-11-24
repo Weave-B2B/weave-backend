@@ -77,7 +77,7 @@ class DecompositionResultHandlerTest {
 
     private JsonNode output(String status) throws Exception {
         return objectMapper.readTree("""
-                {"status":"%s","new_field_from_agent":"무시돼야 함","summary":"상품 리뷰 기능 추가 요청.","items":[
+                {"status":"%s","new_field_from_agent":"무시돼야 함","summary":"상품 리뷰 기능 추가 요청.","title":"상품 리뷰 기능 추가","items":[
                   {"item_id":"i1","item_type":"function","intent":"change_request","text":" 상품 리뷰 기능 추가 ",
                    "spans":[{"start":0,"end":10,"text":"상품 리뷰 기능"}],"change_kind":"feature_add","extra":1},
                   {"item_id":"i2","item_type":"question","text":"리뷰 사진도 필요한가요?","spans":[{"start":0,"end":999}]},
@@ -172,10 +172,10 @@ class DecompositionResultHandlerTest {
     }
 
     @Test
-    @DisplayName("Agent 1 요약을 분석한 원문(최신 원문)에 저장한다")
-    void savesSummaryOnLatestSource() throws Exception {
+    @DisplayName("Agent 1 요약·제목을 분석한 원문(최신 원문)에 저장한다")
+    void savesSummaryAndTitleOnLatestSource() throws Exception {
         handler.onCompleted(aiAnalysisId, reviewVersionId, output("READY"));
 
-        verify(changeRequestFacade).updateSourceSummary(requestSourceId, "상품 리뷰 기능 추가 요청.");
+        verify(changeRequestFacade).updateSourceAnalysis(requestSourceId, "상품 리뷰 기능 추가 요청.", "상품 리뷰 기능 추가");
     }
 }
