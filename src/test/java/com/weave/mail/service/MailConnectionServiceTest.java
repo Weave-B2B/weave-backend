@@ -16,6 +16,7 @@ import com.weave.mail.entity.MailConnection;
 import com.weave.mail.exception.MailErrorCode;
 import com.weave.mail.repository.MailConnectionRepository;
 import com.weave.mail.repository.MailSenderRuleRepository;
+import com.weave.mail.entity.MailConnectionStatus;
 import java.time.Clock;
 import java.time.OffsetDateTime;
 import java.time.ZoneOffset;
@@ -33,8 +34,9 @@ class MailConnectionServiceTest {
     private final GmailProperties properties = mock(GmailProperties.class);
     private final TokenCipher cipher = mock(TokenCipher.class);
     private final OAuthStateCodec stateCodec = mock(OAuthStateCodec.class);
+    private final OffsetDateTime now = OffsetDateTime.parse("2026-11-24T09:00:00Z");
     private final MailConnectionService service = new MailConnectionService(
-            connections, rules, gmail, properties, cipher, stateCodec, Clock.systemUTC());
+            connections, rules, gmail, properties, cipher, stateCodec, Clock.fixed(now.toInstant(), ZoneOffset.UTC));
 
     private final UUID me = UUID.randomUUID();
     private final MailConnection other = MailConnection.connect(UUID.randomUUID(), "pm@weave.io", "old", OffsetDateTime.now(ZoneOffset.UTC));
@@ -80,5 +82,20 @@ class MailConnectionServiceTest {
                 .extracting(e -> ((BusinessException) e).getErrorCode())
                 .isEqualTo(MailErrorCode.CONNECTION_OWNED_BY_OTHER);
         verify(connections, never()).delete(any());
+    }
+
+    @Test
+    void 재연결_주소에는_기존_계정을_login_hint로_넣고_만료_예정_시각을_알려준다() {
+        MailConnection mine = MailConnection.connect(me, "pm@weave.io", "old", now.minusDays(6));
+        when(connections.findByCompanyMemberId(me)).thenReturn(Optional.of(mine));
+        when(stateCodec.issue(me)).thenReturn("s");
+        when(properties.refreshTokenTtlDays()).thenReturn(7);
+
+        service.authorizeUrl(me);
+        var view = service.getConnection(me).orElseThrow();
+
+        verify(gmail).authorizationUrl("s", "pm@weave.io");
+        assertThat(view.tokenExpiresAt()).isEqualTo(now.plusDays(1));
+        assertThat(MailConnectionStatus.valueOf(view.connectionStatus())).isEqualTo(MailConnectionStatus.ACTIVE);
     }
 }

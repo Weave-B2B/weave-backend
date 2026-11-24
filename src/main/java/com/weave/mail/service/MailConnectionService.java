@@ -45,7 +45,10 @@ public class MailConnectionService {
     public AuthorizeUrlResponse authorizeUrl(UUID companyMemberId) {
         requireConfigured();
         requireMember(companyMemberId);
-        return new AuthorizeUrlResponse(gmailApiClient.authorizationUrl(stateCodec.issue(companyMemberId)));
+        // 재연결이면 기존 계정을 미리 골라 계정 선택 단계를 줄인다
+        String loginHint = connectionRepository.findByCompanyMemberId(companyMemberId)
+                .map(MailConnection::getEmailAddress).orElse(null);
+        return new AuthorizeUrlResponse(gmailApiClient.authorizationUrl(stateCodec.issue(companyMemberId), loginHint));
     }
 
     /** OAuth 콜백: state로 구성원을 확인하고 토큰을 저장한 뒤 watch를 등록한다 */
@@ -93,14 +96,14 @@ public class MailConnectionService {
 
         registerWatch(connection, grant.refreshToken());
         log.info("[Gmail] 연결 완료. mailConnectionId={}, memberId={}", connection.getMailConnectionId(), memberId);
-        return MailConnectionView.from(connection, now);
+        return MailConnectionView.from(connection, now, properties.refreshTokenTtlDays());
     }
 
     @Transactional(readOnly = true)
     public Optional<MailConnectionView> getConnection(UUID companyMemberId) {
         requireMember(companyMemberId);
         return connectionRepository.findByCompanyMemberId(companyMemberId)
-                .map(c -> MailConnectionView.from(c, now()));
+                .map(c -> MailConnectionView.from(c, now(), properties.refreshTokenTtlDays()));
     }
 
     /** 연결 해제: watch 중지·Google 권한 취소(실패해도 진행) 후 REVOKED. 발신자 규칙과 수집한 원문은 남긴다 */

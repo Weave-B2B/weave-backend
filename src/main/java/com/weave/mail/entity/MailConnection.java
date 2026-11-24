@@ -44,6 +44,10 @@ public class MailConnection {
     @Column(name = "connection_status", nullable = false, length = 30)
     private MailConnectionStatus connectionStatus;
 
+    // refresh token을 받은 시각 (연결·재연결). Testing 앱의 토큰 만료 예정 시각 계산에 쓴다
+    @Column(name = "token_issued_at")
+    private OffsetDateTime tokenIssuedAt;
+
     @Column(name = "last_synced_at")
     private OffsetDateTime lastSyncedAt;
 
@@ -60,6 +64,7 @@ public class MailConnection {
         connection.emailAddress = normalize(emailAddress);
         connection.refreshTokenEnc = refreshTokenEnc;
         connection.connectionStatus = MailConnectionStatus.ACTIVE;
+        connection.tokenIssuedAt = now;
         connection.createdAt = now;
         connection.updatedAt = now;
         return connection;
@@ -74,6 +79,7 @@ public class MailConnection {
         this.refreshTokenEnc = refreshTokenEnc;
         this.connectionStatus = MailConnectionStatus.ACTIVE;
         this.lastHistoryId = null;
+        this.tokenIssuedAt = now;
         this.updatedAt = now;
     }
 
