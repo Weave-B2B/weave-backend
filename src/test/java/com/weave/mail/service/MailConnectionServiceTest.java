@@ -3,6 +3,7 @@ package com.weave.mail.service;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
@@ -16,6 +17,7 @@ import com.weave.mail.entity.MailConnection;
 import com.weave.mail.exception.MailErrorCode;
 import com.weave.mail.repository.MailConnectionRepository;
 import com.weave.mail.repository.MailSenderRuleRepository;
+import com.weave.mail.dispatch.MailReconnectedEvent;
 import com.weave.mail.entity.MailConnectionStatus;
 import java.time.Clock;
 import java.time.OffsetDateTime;
@@ -25,6 +27,8 @@ import java.util.Optional;
 import java.util.UUID;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.springframework.context.ApplicationEventPublisher;
+import org.springframework.test.util.ReflectionTestUtils;
 
 class MailConnectionServiceTest {
 
@@ -34,9 +38,10 @@ class MailConnectionServiceTest {
     private final GmailProperties properties = mock(GmailProperties.class);
     private final TokenCipher cipher = mock(TokenCipher.class);
     private final OAuthStateCodec stateCodec = mock(OAuthStateCodec.class);
+    private final ApplicationEventPublisher events = mock(ApplicationEventPublisher.class);
     private final OffsetDateTime now = OffsetDateTime.parse("2026-11-24T09:00:00Z");
     private final MailConnectionService service = new MailConnectionService(
-            connections, rules, gmail, properties, cipher, stateCodec, Clock.fixed(now.toInstant(), ZoneOffset.UTC));
+            connections, rules, gmail, properties, cipher, stateCodec, Clock.fixed(now.toInstant(), ZoneOffset.UTC), events);
 
     private final UUID me = UUID.randomUUID();
     private final MailConnection other = MailConnection.connect(UUID.randomUUID(), "pm@weave.io", "old", OffsetDateTime.now(ZoneOffset.UTC));
@@ -82,6 +87,41 @@ class MailConnectionServiceTest {
                 .extracting(e -> ((BusinessException) e).getErrorCode())
                 .isEqualTo(MailErrorCode.CONNECTION_OWNED_BY_OTHER);
         verify(connections, never()).delete(any());
+    }
+
+    @Test
+    void 만료된_내_Gmail을_재연결하면_끊긴_기간을_보완_수집한다() {
+        MailConnection mine = MailConnection.connect(me, "pm@weave.io", "old", now.minusDays(9));
+        mine.synced(10L, now.minusDays(3).minusHours(5));
+        mine.expire(now.minusDays(2));
+        ReflectionTestUtils.setField(mine, "mailConnectionId", UUID.randomUUID());
+        when(connections.findByEmailAddress("pm@weave.io")).thenReturn(Optional.of(mine));
+        when(connections.findByCompanyMemberId(me)).thenReturn(Optional.of(mine));
+
+        var view = service.completeConnection("code", "state");
+
+        assertThat(view.connectionStatus()).isEqualTo("ACTIVE");
+        assertThat(mine.getTokenIssuedAt()).isEqualTo(now);
+        verify(events).publishEvent(eq(new MailReconnectedEvent(mine.getMailConnectionId(), 4)));
+    }
+
+    @Test
+    void 직접_해제했던_Gmail을_다시_연결하면_보완_수집하지_않는다() {
+        MailConnection mine = MailConnection.connect(me, "pm@weave.io", "old", now.minusDays(9));
+        mine.revoke(now.minusDays(2));
+        when(connections.findByEmailAddress("pm@weave.io")).thenReturn(Optional.of(mine));
+        when(connections.findByCompanyMemberId(me)).thenReturn(Optional.of(mine));
+
+        service.completeConnection("code", "state");
+
+        verify(events, never()).publishEvent(any(Object.class));
+    }
+
+    @Test
+    void 보완_수집_기간은_최대_30일이다() {
+        MailConnection mine = MailConnection.connect(me, "pm@weave.io", "old", now.minusDays(60));
+
+        assertThat(MailConnectionService.backfillDays(mine, now)).isEqualTo(30);
     }
 
     @Test
