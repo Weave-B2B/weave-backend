@@ -76,9 +76,9 @@ public class MailSyncService {
             connection.synced(latest, now());
             return new SyncSummary(mailConnectionId, "OK", outcomes);
         } catch (GmailTokenRevokedException e) {
-            connection.revoke(now());
-            log.warn("[Gmail] 토큰 폐기 → REVOKED. mailConnectionId={}", mailConnectionId);
-            return new SyncSummary(mailConnectionId, "REVOKED", outcomes);
+            connection.expire(now());
+            log.warn("[Gmail] 토큰 만료·폐기 → EXPIRED. mailConnectionId={}", mailConnectionId);
+            return new SyncSummary(mailConnectionId, "EXPIRED", outcomes);
         } catch (RuntimeException e) {               // GmailApiException 포함
             // historyId를 올리지 않는다. 다음 push 또는 보정 동기화에서 다시 시도
             log.warn("[Gmail] 동기화 중단(다음에 재시도). mailConnectionId={}, error={}",
@@ -113,8 +113,8 @@ public class MailSyncService {
             }
             return new SyncSummary(mailConnectionId, "OK", outcomes);
         } catch (GmailTokenRevokedException e) {
-            connection.revoke(now());
-            return new SyncSummary(mailConnectionId, "REVOKED", outcomes);
+            connection.expire(now());
+            return new SyncSummary(mailConnectionId, "EXPIRED", outcomes);
         } catch (RuntimeException e) {
             log.warn("[Gmail] 기간 재수집 중단. mailConnectionId={}, error={}", mailConnectionId, describe(e));
             return new SyncSummary(mailConnectionId, "RETRY_LATER", outcomes);

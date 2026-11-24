@@ -100,6 +100,13 @@ public class MailConnection {
         this.updatedAt = now;
     }
 
+    /** Google에서 토큰이 만료·폐기됨. 사용자가 해제한 REVOKED와 구분해 재연결을 안내한다 */
+    public void expire(OffsetDateTime now) {
+        this.connectionStatus = MailConnectionStatus.EXPIRED;
+        this.watchExpiresAt = null;
+        this.updatedAt = now;
+    }
+
     public void markError(OffsetDateTime now) {
         this.connectionStatus = MailConnectionStatus.ERROR;
         this.updatedAt = now;

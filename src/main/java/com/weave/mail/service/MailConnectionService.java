@@ -13,6 +13,7 @@ import com.weave.mail.exception.GmailApiException;
 import com.weave.mail.exception.GmailTokenRevokedException;
 import com.weave.mail.exception.MailErrorCode;
 import com.weave.mail.repository.MailConnectionRepository;
+import com.weave.mail.repository.MailSenderRuleRepository;
 import java.time.Clock;
 import java.time.OffsetDateTime;
 import java.time.ZoneOffset;
@@ -34,6 +35,7 @@ import org.springframework.util.StringUtils;
 public class MailConnectionService {
 
     private final MailConnectionRepository connectionRepository;
+    private final MailSenderRuleRepository senderRuleRepository;
     private final GmailApiClient gmailApiClient;
     private final GmailProperties properties;
     private final TokenCipher tokenCipher;
@@ -67,7 +69,16 @@ public class MailConnectionService {
 
         Optional<MailConnection> byEmail = connectionRepository.findByEmailAddress(email);
         if (byEmail.isPresent() && !byEmail.get().getCompanyMemberId().equals(memberId)) {
-            throw new BusinessException(MailErrorCode.CONNECTION_OWNED_BY_OTHER);
+            MailConnection other = byEmail.get();
+            if (other.getConnectionStatus() != MailConnectionStatus.REVOKED) {
+                throw new BusinessException(MailErrorCode.CONNECTION_OWNED_BY_OTHER);
+            }
+            // 다른 구성원이 해제한 연결 → 그 연결(발신자 규칙 포함)을 지우고 새 구성원이 연결한다
+            senderRuleRepository.deleteAll(
+                    senderRuleRepository.findAllByMailConnection_MailConnectionIdOrderByCreatedAtAsc(other.getMailConnectionId()));
+            connectionRepository.delete(other);
+            connectionRepository.flush();
+            log.info("[Gmail] 해제된 다른 구성원의 연결 삭제 후 재연결. 삭제 mailConnectionId={}", other.getMailConnectionId());
         }
         MailConnection connection = connectionRepository.findByCompanyMemberId(memberId)
                 .map(existing -> {
@@ -98,7 +109,9 @@ public class MailConnectionService {
         requireMember(companyMemberId);
         MailConnection connection = connectionRepository.findByCompanyMemberId(companyMemberId)
                 .orElseThrow(() -> new BusinessException(MailErrorCode.CONNECTION_NOT_FOUND));
-        if (connection.getConnectionStatus() != MailConnectionStatus.REVOKED && properties.oauthConfigured()) {
+        // 만료된 토큰은 Google 호출이 의미 없으므로 상태만 바꾼다
+        if (connection.getConnectionStatus() != MailConnectionStatus.REVOKED
+                && connection.getConnectionStatus() != MailConnectionStatus.EXPIRED && properties.oauthConfigured()) {
             String refreshToken = tokenCipher.decrypt(connection.getRefreshTokenEnc());
             try {
                 if (properties.watchConfigured()) {
@@ -130,8 +143,8 @@ public class MailConnectionService {
                         connection.getMailConnectionId());
             }
         } catch (GmailTokenRevokedException e) {
-            connection.revoke(now);
-            log.warn("[Gmail] watch 등록 중 토큰 폐기 확인 → REVOKED. mailConnectionId={}", connection.getMailConnectionId());
+            connection.expire(now);
+            log.warn("[Gmail] watch 등록 중 토큰 만료·폐기 확인 → EXPIRED. mailConnectionId={}", connection.getMailConnectionId());
         } catch (GmailApiException e) {
             log.warn("[Gmail] watch 등록 실패(다음 갱신에서 재시도). mailConnectionId={}, error={}",
                     connection.getMailConnectionId(), e.getMessage());
