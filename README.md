@@ -69,6 +69,8 @@ docker compose up -d      # PostgreSQL 16 + pgvector
 ./gradlew bootRun         # local 프로필: schema는 Flyway(db/migration)가 만들고 앱은 validate만 한다
 ```
 
+`local` 프로필은 AI 서버와 색인·분석 요청/결과를 SQS(LocalStack) 큐로 주고받는다(dev 배포와 같음). weave-infra의 LocalStack과 AI 워커(`python -m app.worker`)를 함께 띄운다. 큐 없이 AI 내부 API를 직접 호출하려면 `SQS_ENABLED=false ./gradlew bootRun`으로 실행하고 AI `.env`도 `RESULT_TRANSPORT=http`로 맞춘다.
+
 스키마 변경은 `db/manual`이 아니라 `src/main/resources/db/migration/V<번호>__<설명>.sql`로 추가한다. 자세한 절차와 기존 DB 적용 방법은 [docs/migrations/README.md](docs/migrations/README.md)를 참고한다.
 
 ## 메모

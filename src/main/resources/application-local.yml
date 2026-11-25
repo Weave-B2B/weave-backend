@@ -33,8 +33,10 @@ app:
     require-confirmed-policy: ${CALC_REQUIRE_CONFIRMED_POLICY:false}
   mail:
     log-when-unconfigured: true
-  # LocalStack SQS (weave-infra docker compose). SQS_ENABLED=true로 켜면 AI 서버와 큐로 주고받는다 (AI 워커 필요)
+  # LocalStack SQS (weave-infra docker compose). 로컬도 dev 배포처럼 AI 서버와 큐로 주고받는다
+  # AI 워커(python -m app.worker)와 LocalStack이 필요하다. 없이 개발하려면 SQS_ENABLED=false (AI도 RESULT_TRANSPORT=http)
   sqs:
+    enabled: ${SQS_ENABLED:true}
     endpoint: ${SQS_ENDPOINT:http://localhost:4566}
     access-key: test
     secret-key: test
