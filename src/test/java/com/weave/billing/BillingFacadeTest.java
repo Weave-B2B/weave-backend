@@ -1,7 +1,11 @@
 package com.weave.billing;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.mockito.ArgumentMatchers.anyList;
+import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.times;
+import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 import com.weave.agreement.domain.ChargeType;
@@ -9,6 +13,7 @@ import com.weave.agreement.domain.CommercialDecision;
 import com.weave.agreement.dto.AgreementItemView;
 import com.weave.agreement.facade.AgreementFacade;
 import com.weave.billing.domain.BillingEligibilityStatus;
+import com.weave.billing.dto.ProjectUnbilledSummary;
 import com.weave.billing.entity.BillingCandidate;
 import com.weave.billing.facade.BillingFacade;
 import com.weave.billing.repository.BillingCandidateRepository;
@@ -17,6 +22,7 @@ import com.weave.billing.repository.InvoiceItemRepository;
 import java.math.BigDecimal;
 import java.time.OffsetDateTime;
 import java.util.List;
+import java.util.Map;
 import java.util.Optional;
 import java.util.UUID;
 import org.junit.jupiter.api.Test;
@@ -68,7 +74,7 @@ class BillingFacadeTest {
         when(exhausted.getBillingCandidateId()).thenReturn(exhaustedId);
         when(fullLimit.getAgreementItemId()).thenReturn(fullLimitItemId);
         when(exhausted.getAgreementItemId()).thenReturn(exhaustedItemId);
-        when(candidates.findByProjectIdAndEligibilityStatus(projectId, BillingEligibilityStatus.ELIGIBLE))
+        when(candidates.findByProjectIdInAndEligibilityStatus(List.of(projectId), BillingEligibilityStatus.ELIGIBLE))
                 .thenReturn(List.of(fullLimit, exhausted));
         when(agreements.getAgreementItem(fullLimitItemId))
                 .thenReturn(item(fullLimitItemId, projectId, new BigDecimal("100000.00"), "KRW"));
@@ -105,7 +111,7 @@ class BillingFacadeTest {
         when(usd.getBillingCandidateId()).thenReturn(usdId);
         when(krw.getAgreementItemId()).thenReturn(krwItemId);
         when(usd.getAgreementItemId()).thenReturn(usdItemId);
-        when(candidates.findByProjectIdAndEligibilityStatus(projectId, BillingEligibilityStatus.ELIGIBLE))
+        when(candidates.findByProjectIdInAndEligibilityStatus(List.of(projectId), BillingEligibilityStatus.ELIGIBLE))
                 .thenReturn(List.of(usd, krw));
         when(agreements.getAgreementItem(krwItemId))
                 .thenReturn(item(krwItemId, projectId, new BigDecimal("10000.00"), "KRW"));
@@ -120,6 +126,45 @@ class BillingFacadeTest {
         assertEquals(new BigDecimal("10000.00"), result.get(0).amount());
         assertEquals(new BigDecimal("300.00"), result.get(1).amount());
         assertEquals(List.of(), facade.getProjectUnbilledSummary(emptyProjectId));
+        assertEquals(Map.of(), facade.getProjectUnbilledSummaries(List.of()));
+    }
+
+    @Test
+    void 여러_프로젝트_미청구는_후보_조회_한번으로_프로젝트별로_나눈다() {
+        var executions = mock(ExecutionRepository.class);
+        var candidates = mock(BillingCandidateRepository.class);
+        var invoiceItems = mock(InvoiceItemRepository.class);
+        var agreements = mock(AgreementFacade.class);
+        var facade = new BillingFacade(executions, candidates, invoiceItems, agreements);
+        UUID first = UUID.randomUUID();
+        UUID second = UUID.randomUUID();
+        UUID empty = UUID.randomUUID();
+        UUID firstItemId = UUID.randomUUID();
+        UUID secondItemId = UUID.randomUUID();
+        UUID firstCandidateId = UUID.randomUUID();
+        UUID secondCandidateId = UUID.randomUUID();
+        BillingCandidate firstCandidate = candidate(first, new BigDecimal("100.00"));
+        BillingCandidate secondCandidate = candidate(second, new BigDecimal("100.00"));
+        when(firstCandidate.getBillingCandidateId()).thenReturn(firstCandidateId);
+        when(secondCandidate.getBillingCandidateId()).thenReturn(secondCandidateId);
+        when(firstCandidate.getAgreementItemId()).thenReturn(firstItemId);
+        when(secondCandidate.getAgreementItemId()).thenReturn(secondItemId);
+        when(candidates.findByProjectIdInAndEligibilityStatus(List.of(first, second, empty),
+                BillingEligibilityStatus.ELIGIBLE)).thenReturn(List.of(firstCandidate, secondCandidate));
+        when(agreements.getAgreementItem(firstItemId))
+                .thenReturn(item(firstItemId, first, new BigDecimal("1000.00"), "KRW"));
+        when(agreements.getAgreementItem(secondItemId))
+                .thenReturn(item(secondItemId, second, new BigDecimal("50.00"), "USD"));
+        when(invoiceItems.sumIssuedByCandidateId(firstCandidateId)).thenReturn(new BigDecimal("250.00"));
+        when(invoiceItems.sumIssuedByCandidateId(secondCandidateId)).thenReturn(BigDecimal.ZERO);
+
+        var result = facade.getProjectUnbilledSummaries(List.of(first, second, empty));
+
+        assertEquals(List.of(new ProjectUnbilledSummary("KRW", new BigDecimal("750.00"), 1L)), result.get(first));
+        assertEquals(List.of(new ProjectUnbilledSummary("USD", new BigDecimal("50.00"), 1L)), result.get(second));
+        assertEquals(List.of(), result.get(empty));
+        verify(candidates, times(1))
+                .findByProjectIdInAndEligibilityStatus(anyList(), eq(BillingEligibilityStatus.ELIGIBLE));
     }
 
     /** 테스트용 청구 후보. id/합의 항목 id는 테스트에서 정해 스텁에 쓴다 */

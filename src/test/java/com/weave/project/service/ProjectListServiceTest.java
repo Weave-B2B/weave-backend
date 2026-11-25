@@ -38,6 +38,9 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyCollection;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.times;
+import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 class ProjectListServiceTest {
@@ -119,10 +122,9 @@ class ProjectListServiceTest {
     @Test
     void 요약_카드의_미청구는_F의_프로젝트_미청구를_통화별로_합산한다() {
         // mono: KRW 1,000,000 · 2건, route: KRW 500,000 · 1건 → 통화별로 한 줄로 합산된다
-        when(billingFacade.getProjectUnbilledSummary(mono.getProjectId())).thenReturn(List.of(
-                new ProjectUnbilledSummary("KRW", new BigDecimal("1000000.00"), 2L)));
-        when(billingFacade.getProjectUnbilledSummary(route.getProjectId())).thenReturn(List.of(
-                new ProjectUnbilledSummary("KRW", new BigDecimal("500000.00"), 1L)));
+        when(billingFacade.getProjectUnbilledSummaries(any())).thenReturn(Map.of(
+                mono.getProjectId(), List.of(new ProjectUnbilledSummary("KRW", new BigDecimal("1000000.00"), 2L)),
+                route.getProjectId(), List.of(new ProjectUnbilledSummary("KRW", new BigDecimal("500000.00"), 1L))));
 
         ProjectListSummaryResponse summary = service.summary(me, ProjectScope.ALL);
 
@@ -132,9 +134,10 @@ class ProjectListServiceTest {
 
     @Test
     void 미청구는_통화가_다르면_나눠서_통화_이름순으로_준다() {
-        when(billingFacade.getProjectUnbilledSummary(mono.getProjectId())).thenReturn(List.of(
-                new ProjectUnbilledSummary("USD", new BigDecimal("100.00"), 1L),
-                new ProjectUnbilledSummary("KRW", new BigDecimal("2000000.00"), 1L)));
+        when(billingFacade.getProjectUnbilledSummaries(any())).thenReturn(Map.of(
+                mono.getProjectId(), List.of(
+                        new ProjectUnbilledSummary("USD", new BigDecimal("100.00"), 1L),
+                        new ProjectUnbilledSummary("KRW", new BigDecimal("2000000.00"), 1L))));
 
         ProjectListSummaryResponse summary = service.summary(me, ProjectScope.ALL);
 
@@ -142,6 +145,15 @@ class ProjectListServiceTest {
                         new ProjectListSummaryResponse.Unbilled("KRW", new BigDecimal("2000000.00"), 1L),
                         new ProjectListSummaryResponse.Unbilled("USD", new BigDecimal("100.00"), 1L)),
                 summary.unbilled());
+    }
+
+    @Test
+    void 요약_카드_미청구는_프로젝트마다_파사드를_부르지_않고_한번에_조회한다() {
+        when(billingFacade.getProjectUnbilledSummaries(any())).thenReturn(Map.of());
+
+        assertEquals(List.of(), service.summary(me, ProjectScope.ALL).unbilled());
+        verify(billingFacade, times(1)).getProjectUnbilledSummaries(any());
+        verify(billingFacade, never()).getProjectUnbilledSummary(any());
     }
 
     @Test
