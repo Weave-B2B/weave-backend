@@ -15,6 +15,7 @@ import com.weave.global.exception.GlobalErrorCode;
 import java.math.BigDecimal;
 import java.math.RoundingMode;
 import java.util.ArrayList;
+import java.util.Comparator;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -73,11 +74,25 @@ public class BillingFacade {
      * <p>청구 가능 후보({@link BillingEligibilityStatus#ELIGIBLE})만 대상으로, 한도(합의액 × 청구 비율)에서
      * 기발행액을 뺀 잔액이 0보다 큰 건을 합산한다. 한도 계산은 BillingService.candidateLimit()과 같은 규칙을 쓴다.
      * 합의 항목 통화가 프로젝트 통화와 다를 수 있으므로 통화별로 나누고, 통화 이름 순으로 돌려준다.</p>
+     *
+     * <p>A-03 요약 카드는 조회 범위의 모든 프로젝트를 한 번에 넘기므로
+     * {@link #getProjectUnbilledSummaries(List)}를 써서 프로젝트 수만큼 후보 조회가 늘지 않게 한다.</p>
      */
     public List<ProjectUnbilledSummary> getProjectUnbilledSummary(UUID projectId) {
+        if (projectId == null) {
+            return List.of();
+        }
+        return getProjectUnbilledSummaries(List.of(projectId)).getOrDefault(projectId, List.of());
+    }
+
+    /** 여러 프로젝트의 통화별 미청구를 한 번에 조회해 프로젝트별로 묶어 돌려준다 (A-03 요약 카드). */
+    public Map<UUID, List<ProjectUnbilledSummary>> getProjectUnbilledSummaries(List<UUID> projectIds) {
+        if (projectIds.isEmpty()) {
+            return Map.of();
+        }
         List<BillingCandidate> candidates = candidateRepository
-                .findByProjectIdAndEligibilityStatus(projectId, BillingEligibilityStatus.ELIGIBLE);
-        Map<String, ProjectUnbilledSummary> byCurrency = new LinkedHashMap<>();
+                .findByProjectIdInAndEligibilityStatus(projectIds, BillingEligibilityStatus.ELIGIBLE);
+        Map<UUID, Map<String, ProjectUnbilledSummary>> byProject = new LinkedHashMap<>();
         for (BillingCandidate candidate : candidates) {
             AgreementItemView agreementItem = agreementFacade.getAgreementItem(candidate.getAgreementItemId());
             BigDecimal remaining = limit(agreementItem.agreedAmount(), candidate.getBillingRatio())
@@ -85,19 +100,29 @@ public class BillingFacade {
             if (remaining.signum() <= 0) {
                 continue;
             }
-            ProjectUnbilledSummary current = byCurrency.get(agreementItem.currency());
-            if (current == null) {
-                byCurrency.put(agreementItem.currency(), new ProjectUnbilledSummary(
-                        agreementItem.currency(), remaining.setScale(AMOUNT_SCALE, RoundingMode.HALF_UP), 1L));
-            } else {
-                byCurrency.put(agreementItem.currency(), new ProjectUnbilledSummary(
-                        current.currency(), current.amount().add(remaining).setScale(AMOUNT_SCALE, RoundingMode.HALF_UP),
-                        current.billableCount() + 1L));
-            }
+            BigDecimal amount = remaining.setScale(AMOUNT_SCALE, RoundingMode.HALF_UP);
+            byProject.computeIfAbsent(candidate.getProjectId(), key -> new LinkedHashMap<>())
+                    .merge(agreementItem.currency(),
+                            new ProjectUnbilledSummary(agreementItem.currency(), amount, 1L),
+                            BillingFacade::sumUnbilled);
         }
-        List<ProjectUnbilledSummary> summaries = new ArrayList<>(byCurrency.values());
-        summaries.sort((left, right) -> left.currency().compareTo(right.currency()));
-        return summaries;
+        Map<UUID, List<ProjectUnbilledSummary>> summaries = new LinkedHashMap<>();
+        byProject.forEach((projectId, byCurrency) -> {
+            List<ProjectUnbilledSummary> values = new ArrayList<>(byCurrency.values());
+            values.sort(Comparator.comparing(ProjectUnbilledSummary::currency));
+            summaries.put(projectId, List.copyOf(values));
+        });
+        // 후보가 없는 프로젝트는 빈 목록으로 넣어 호출한 쪽이 null 검사를 하지 않게 한다
+        Map<UUID, List<ProjectUnbilledSummary>> result = new LinkedHashMap<>();
+        for (UUID projectId : projectIds) {
+            result.put(projectId, summaries.getOrDefault(projectId, List.of()));
+        }
+        return result;
+    }
+
+    private static ProjectUnbilledSummary sumUnbilled(ProjectUnbilledSummary left, ProjectUnbilledSummary right) {
+        return new ProjectUnbilledSummary(left.currency(), left.amount().add(right.amount()),
+                left.billableCount() + right.billableCount());
     }
 
     /** 청구 한도(합의액 × 청구 비율). BillingService.candidateLimit()과 같은 계산이다. */

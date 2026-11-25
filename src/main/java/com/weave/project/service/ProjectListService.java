@@ -88,9 +88,15 @@ public class ProjectListService {
 
     /** F 연결: 프로젝트별 미청구를 통화별로 합산한다. 후보가 없으면 빈 목록 */
     private List<ProjectListSummaryResponse.Unbilled> unbilled(List<Project> projects) {
+        if (projects.isEmpty()) {
+            return List.of();
+        }
+        // 프로젝트마다 facade를 부르지 않고 한 번에 넘긴다 (후보 조회가 프로젝트 수만큼 늘지 않게)
+        Map<UUID, List<ProjectUnbilledSummary>> byProject = billingFacade.getProjectUnbilledSummaries(
+                projects.stream().map(Project::getProjectId).toList());
         Map<String, ProjectListSummaryResponse.Unbilled> byCurrency = new TreeMap<>();
-        for (Project project : projects) {
-            for (ProjectUnbilledSummary summary : billingFacade.getProjectUnbilledSummary(project.getProjectId())) {
+        for (List<ProjectUnbilledSummary> summaries : byProject.values()) {
+            for (ProjectUnbilledSummary summary : summaries) {
                 byCurrency.merge(summary.currency(),
                         new ProjectListSummaryResponse.Unbilled(
                                 summary.currency(), summary.amount(), summary.billableCount()),
