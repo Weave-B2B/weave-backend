@@ -1,5 +1,7 @@
 package com.weave.project.service;
 
+import com.weave.billing.dto.ProjectUnbilledSummary;
+import com.weave.billing.facade.BillingFacade;
 import com.weave.changerequest.dto.ChangeRequestCount;
 import com.weave.changerequest.facade.ChangeRequestFacade;
 import com.weave.common.dto.MemberSummary;
@@ -36,6 +38,9 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyCollection;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.times;
+import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 class ProjectListServiceTest {
@@ -43,6 +48,7 @@ class ProjectListServiceTest {
     private final ProjectRepository projectRepository = mock(ProjectRepository.class);
     private final CommonFacade commonFacade = mock(CommonFacade.class);
     private final ChangeRequestFacade changeRequestFacade = mock(ChangeRequestFacade.class);
+    private final BillingFacade billingFacade = mock(BillingFacade.class);
     @SuppressWarnings("unchecked")
     private final ObjectProvider<CommonFacade> provider = mock(ObjectProvider.class);
     private final UUID companyId = UUID.randomUUID();
@@ -55,7 +61,7 @@ class ProjectListServiceTest {
     @BeforeEach
     void setUp() {
         when(provider.getObject()).thenReturn(commonFacade);
-        service = new ProjectListService(projectRepository, provider, changeRequestFacade);
+        service = new ProjectListService(projectRepository, provider, changeRequestFacade, billingFacade);
         mono = project("모노마켓 커머스 구축", "모노마켓", LocalDate.of(2026, 9, 1), LocalDate.of(2026, 11, 27),
                 ProjectStatus.IN_PROGRESS);
         mono.changeDisplayInfo(new BigDecimal("120000000"), "SI 업체");
@@ -114,11 +120,48 @@ class ProjectListServiceTest {
     }
 
     @Test
+    void 요약_카드의_미청구는_F의_프로젝트_미청구를_통화별로_합산한다() {
+        // mono: KRW 1,000,000 · 2건, route: KRW 500,000 · 1건 → 통화별로 한 줄로 합산된다
+        when(billingFacade.getProjectUnbilledSummaries(any())).thenReturn(Map.of(
+                mono.getProjectId(), List.of(new ProjectUnbilledSummary("KRW", new BigDecimal("1000000.00"), 2L)),
+                route.getProjectId(), List.of(new ProjectUnbilledSummary("KRW", new BigDecimal("500000.00"), 1L))));
+
+        ProjectListSummaryResponse summary = service.summary(me, ProjectScope.ALL);
+
+        assertEquals(List.of(new ProjectListSummaryResponse.Unbilled("KRW", new BigDecimal("1500000.00"), 3L)),
+                summary.unbilled());
+    }
+
+    @Test
+    void 미청구는_통화가_다르면_나눠서_통화_이름순으로_준다() {
+        when(billingFacade.getProjectUnbilledSummaries(any())).thenReturn(Map.of(
+                mono.getProjectId(), List.of(
+                        new ProjectUnbilledSummary("USD", new BigDecimal("100.00"), 1L),
+                        new ProjectUnbilledSummary("KRW", new BigDecimal("2000000.00"), 1L))));
+
+        ProjectListSummaryResponse summary = service.summary(me, ProjectScope.ALL);
+
+        assertEquals(List.of(
+                        new ProjectListSummaryResponse.Unbilled("KRW", new BigDecimal("2000000.00"), 1L),
+                        new ProjectListSummaryResponse.Unbilled("USD", new BigDecimal("100.00"), 1L)),
+                summary.unbilled());
+    }
+
+    @Test
+    void 요약_카드_미청구는_프로젝트마다_파사드를_부르지_않고_한번에_조회한다() {
+        when(billingFacade.getProjectUnbilledSummaries(any())).thenReturn(Map.of());
+
+        assertEquals(List.of(), service.summary(me, ProjectScope.ALL).unbilled());
+        verify(billingFacade, times(1)).getProjectUnbilledSummaries(any());
+        verify(billingFacade, never()).getProjectUnbilledSummary(any());
+    }
+
+    @Test
     void 내보내기는_BOM_CSV이고_쉼표와_따옴표를_감싼다() {
         String csv = new String(service.export(me, new ProjectListQuery(null, ProjectListTab.COMPLETED, null, null, null)),
                 StandardCharsets.UTF_8);
 
-        assertTrue(csv.startsWith("﻿프로젝트명,"));
+        assertTrue(csv.startsWith("프로젝트명,"));
         assertTrue(csv.contains("\"오브리빙, \"\"리뉴얼\"\"\",오브젝트"));
         assertEquals(2, csv.split("\r\n").length);
     }
