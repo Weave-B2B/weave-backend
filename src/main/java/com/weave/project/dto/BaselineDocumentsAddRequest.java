@@ -14,10 +14,15 @@ import java.util.List;
  * 같은 문서의 다른 버전이 있으면 새 버전으로 바뀐다.
  *
  * @param baselineEffectiveDate 비우면 현재 기준선의 적용일을 이어받는다
+ * @param confirmBaselineDocuments true면 추가하는 판단 근거(BASELINE) 문서 버전을 확정본(APPROVED)으로 처리한다 (#125)
  */
 public record BaselineDocumentsAddRequest(
         @NotEmpty List<@NotNull @Valid BaselineDocumentInput> documents,
         LocalDate baselineEffectiveDate,
-        @Size(max = 2000) String changeReason
+        @Size(max = 2000) String changeReason,
+        Boolean confirmBaselineDocuments
 ) {
+    public boolean confirms() {
+        return Boolean.TRUE.equals(confirmBaselineDocuments);
+    }
 }
