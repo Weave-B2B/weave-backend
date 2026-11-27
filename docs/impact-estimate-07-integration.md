@@ -6,6 +6,8 @@
 
 | 마이그레이션 | 내용 | 기존 데이터 |
 | --- | --- | --- |
+| V10__project_margin_basis.sql | 프로젝트 예상 매출·직접원가 기준 스냅샷 | 새 테이블. 계약 매출을 자동 수정하지 않음 |
+| V11__estimate_effort_rule.sql | estimate_line.effort_rule jsonb | 기존 행은 null 허용 |
 | V12__estimate_billing_intent.sql | estimate_line.billable boolean | 기본 true. 기존 견적은 유상 처리 유지 |
 | V13__proposal_registration_details.sql | proposal_version.registration_details jsonb | 기존 문서는 null 허용 |
 | V14__project_settlement_plan.sql | 프로젝트별 정산 계획, 회차·연결 청구서·입금 확인·수정자·버전 | 새 테이블. 기존 청구서는 변경하지 않음 |
@@ -55,3 +57,13 @@
 ## 검증
 
 금액·비청구·VAT·할증, 승인과 확인 요청 분리, 문서 해시 충돌, 실제 DB의 견적/등록 정보/정산 계획 저장, PM 수정의 Run 결과 반영, 정산 합계 불일치·중복·버전·입금 조건을 검증한다. DB 테스트는 사용자 프로젝트 DB와 분리된 PostgreSQL에서 실행한다. 프런트엔드의 `docs/impact-estimate-07-coverage.md`가 18개 Figma 화면 대응표다.
+
+## 동반 반영 및 분리 검증 (2026-11-27)
+
+- 백엔드 PR: https://github.com/Weave-B2B/weave-backend/pull/119
+- 프론트 PR: https://github.com/Weave-B2B/weave-frontend/pull/25
+- 분리된 최신 dev 기반 브랜치에서 임시 PostgreSQL 18.6 전체 테스트 723개 중 722개 통과·조건부 1개 건너뜀·실패 0개. `./gradlew bootJar` 성공. 기존 개발 DB는 변경하지 않았다.
+- 현재 dev는 V9까지다. 배포 담당자에게 V10–V14의 5개 DDL 적용 순서를 함께 공유해야 한다. 이미 적용한 마이그레이션 파일은 수정하지 않는다.
+- AI 공통 결과 DTO의 0.25 MD·비청구 보존 및 도구 전달 계약도 동반 반영해야 한다. 계산 공식은 계속 백엔드만 소유한다.
+- 실제 Supervisor 전체 실행의 Agent 2 기준선 ID 누락과 예산의 원계약/유효 계약금액 표시 구분은 남은 과제다. 이번 PR로 모델 전체 성공까지 검증했다고 보지 않는다.
+- 원본 작업 트리는 관련 변경이 겹쳐 있어 보존했다. 환경변수·운영 비밀값은 추가하거나 커밋하지 않았다.
