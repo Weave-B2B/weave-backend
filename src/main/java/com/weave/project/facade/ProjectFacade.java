@@ -38,6 +38,7 @@ import com.weave.project.repository.RoleRateRepository;
 import com.weave.project.service.BaselineService;
 import com.weave.project.service.FileObjectService;
 import java.util.Collection;
+import java.math.BigDecimal;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
@@ -117,6 +118,23 @@ public class ProjectFacade {
         Project project = getProject(projectId);
         return new ProjectBillingInfo(project.getProjectId(), project.getCompanyId(), project.getProjectName(),
                 project.getCustomerName(), project.getProjectCurrency());
+    }
+
+    @org.springframework.beans.factory.annotation.Autowired
+    private com.weave.project.repository.ProjectMarginBasisRepository marginBases;
+    public java.util.Optional<com.weave.project.dto.ProjectMarginDtos.Basis> financialBasis(UUID projectId) {
+        return marginBases.findFirstByProjectIdOrderByRevisionDesc(projectId).filter(v -> getProject(projectId).getProjectCurrency().equals(v.getCurrency())).map(v -> new com.weave.project.dto.ProjectMarginDtos.Basis(
+                v.getRevision(),v.getAsOf(),v.getContractRevenue(),v.getExpectedDirectCost(),v.getIncludedAgreementIds()));
+    }
+    public record FinancialContext(BigDecimal contractAmount, String currency) {}
+    public FinancialContext financialContext(UUID projectId) {
+        var project = getProject(projectId);
+        return new FinancialContext(project.getContractAmount(), project.getProjectCurrency());
+    }
+    @Transactional
+    public void lockFinancialContext(UUID projectId) {
+        var project = getProject(projectId);
+        projectRepository.findForUpdate(projectId, project.getCompanyId()).orElseThrow();
     }
 
     /** F: 실제 공수의 직무가 그 프로젝트 회사의 직무인지 확인 */
@@ -331,6 +349,22 @@ public class ProjectFacade {
             chunk = Optional.empty();
         }
         return chunk.map(DocumentChunk::getDocumentChunkId);
+    }
+
+    public Optional<Integer> findBaselineVersionNo(UUID projectId, UUID baselineId) {
+        return baselineRepository.findById(baselineId)
+                .filter(baseline -> projectId.equals(baseline.getProject().getProjectId()))
+                .map(Baseline::getBaselineVersionNo);
+    }
+
+    public record AppliedRateVersion(UUID roleRateId, UUID versionId, Integer versionNo) {}
+
+    public List<AppliedRateVersion> findAppliedRateVersions(UUID projectId, Collection<UUID> roleRateIds) {
+        if (roleRateIds.isEmpty()) return List.of();
+        return roleRateRepository.findAppliedRates(roleRateIds, projectId).stream()
+                .map(rate -> new AppliedRateVersion(rate.getRoleRateId(),
+                        rate.getRateCardVersion().getRateCardVersionId(), rate.getRateCardVersion().getRateCardVersionNo()))
+                .toList();
     }
 
     // ===== 단가표 및 직무 =====
