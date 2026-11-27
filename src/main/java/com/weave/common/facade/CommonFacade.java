@@ -56,6 +56,12 @@ public class CommonFacade {
     }
 
     @Transactional(readOnly = true)
+    public java.util.List<MemberSummary> getApprovers(UUID projectId) {
+        return projectMemberRepository.findAllByProjectIdAndRemovedAtIsNull(projectId).stream()
+                .map(ProjectMember::getCompanyMember).filter(m -> isActive(m.getMemberStatus()) && Boolean.TRUE.equals(m.getCanApprove()))
+                .map(this::summary).toList();
+    }
+
     public void validateAgreementApprovalPermission(UUID companyMemberId, UUID projectId) { assertCanApprove(companyMemberId, projectId); }
 
     @Transactional(readOnly = true)
