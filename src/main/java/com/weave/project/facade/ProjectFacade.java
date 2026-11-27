@@ -12,6 +12,7 @@ import com.weave.project.dto.ChunkView;
 import com.weave.project.dto.FileSummary;
 import com.weave.project.dto.JobRoleResponse;
 import com.weave.project.dto.ProjectBillingInfo;
+import com.weave.project.dto.ProjectLabel;
 import com.weave.project.dto.ProjectMembershipContext;
 import com.weave.project.dto.RateCardResponse;
 import com.weave.project.dto.ImpactWorkbookReference;
@@ -105,6 +106,16 @@ public class ProjectFacade {
         return projectRepository.findById(projectId)
                 .map(project -> new ProjectMembershipContext(
                         project.getProjectId(), project.getCompanyId()));
+    }
+
+    /** 프로젝트 이름·고객사 일괄 조회. 없는 ID는 결과에서 뺀다 */
+    public Map<UUID, ProjectLabel> getProjectLabels(Collection<UUID> projectIds) {
+        if (projectIds == null || projectIds.isEmpty()) {
+            return Map.of();
+        }
+        return projectRepository.findAllById(projectIds).stream()
+                .collect(Collectors.toMap(Project::getProjectId,
+                        project -> new ProjectLabel(project.getProjectId(), project.getProjectName(), project.getCustomerName())));
     }
 
     public void requireProject(UUID projectId) {
