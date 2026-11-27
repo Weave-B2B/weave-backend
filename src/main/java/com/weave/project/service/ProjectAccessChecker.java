@@ -86,6 +86,22 @@ public class ProjectAccessChecker {
         return project;
     }
 
+    /**
+     * 권한: 문서 검토 (#127, 정책 6) — 실행·후보 표시는 이 프로젝트의 PM 또는 회사 관리자, 조회는 프로젝트 멤버도 가능.
+     */
+    public Project getProjectForDocumentReview(UUID projectId, CurrentMember member, boolean changes) {
+        Project project = getProject(projectId, member);
+        if (member.hasAnyRole(CompanyRole.OWNER, CompanyRole.ADMIN, CompanyRole.COMPANY_ADMIN)) {
+            return project;
+        }
+        if (changes) {
+            checkProjectPm(project, member);
+        } else {
+            checkProjectMember(project, member);
+        }
+        return project;
+    }
+
     private void checkProjectMember(Project project, CurrentMember member) {
         commonFacade().assertProjectAccess(member.companyMemberId(), project.getProjectId());
     }
