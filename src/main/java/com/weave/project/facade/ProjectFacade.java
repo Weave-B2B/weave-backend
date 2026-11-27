@@ -113,6 +113,12 @@ public class ProjectFacade {
         }
     }
 
+    /** 프로젝트 존재 여부를 검증하고 동시 채번 직렬화를 위해 프로젝트 행에 배타 락을 건다 */
+    public void lockProjectForUpdate(UUID projectId) {
+        projectRepository.findByProjectIdForUpdate(projectId)
+                .orElseThrow(() -> new BusinessException(ProjectErrorCode.NOT_FOUND));
+    }
+
     /** F: 청구 문서용 프로젝트 정보. 공급자 정보는 companyId로 G에서 조회 */
     public ProjectBillingInfo getProjectBillingInfo(UUID projectId) {
         Project project = getProject(projectId);

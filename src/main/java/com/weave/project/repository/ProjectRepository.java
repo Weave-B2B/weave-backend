@@ -22,4 +22,9 @@ public interface ProjectRepository extends JpaRepository<Project, UUID> {
     @Lock(LockModeType.PESSIMISTIC_WRITE)
     @Query("select p from Project p where p.projectId = :projectId and p.companyId = :companyId")
     Optional<Project> findForUpdate(@Param("projectId") UUID projectId, @Param("companyId") UUID companyId);
+
+    /** 변경 요청 번호 채번 등 프로젝트 단위의 동시 생성 요청을 직렬화한다 */
+    @Lock(LockModeType.PESSIMISTIC_WRITE)
+    @Query("select p from Project p where p.projectId = :projectId")
+    Optional<Project> findByProjectIdForUpdate(@Param("projectId") UUID projectId);
 }
