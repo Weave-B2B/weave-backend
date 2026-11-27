@@ -51,6 +51,7 @@ public enum ProjectErrorCode implements ErrorCode {
     BASELINE_NOT_CURRENT(HttpStatus.BAD_REQUEST, "PROJECT_BASELINE_NOT_CURRENT", "현재 기준선만 바꿀 수 있습니다.", false),
     BASELINE_EMPTY(HttpStatus.BAD_REQUEST, "PROJECT_BASELINE_EMPTY", "기준선에 넣을 문서를 하나 이상 골라 주세요.", false),
     BASELINE_DOCUMENT_NOT_FOUND(HttpStatus.BAD_REQUEST, "PROJECT_BASELINE_DOCUMENT_NOT_FOUND", "기준선에 들어 있지 않은 문서입니다.", false),
+    DOCUMENT_SUBTYPE_MISMATCH(HttpStatus.BAD_REQUEST, "PROJECT_DOCUMENT_SUBTYPE_MISMATCH", "세부 유형과 문서 유형이 맞지 않습니다.", false),
     BASELINE_ROLE_NOT_ALLOWED(HttpStatus.BAD_REQUEST, "PROJECT_BASELINE_ROLE_NOT_ALLOWED", "회의·보고·참고 문서는 참고용으로만 기준선에 넣을 수 있습니다.", false),
     // 청크
     CHUNK_POSITION_INVALID(HttpStatus.BAD_REQUEST, "PROJECT_CHUNK_POSITION_INVALID", "끝 위치는 시작 위치와 같거나 뒤여야 합니다.", false),

@@ -41,7 +41,7 @@ class DocumentServiceTest {
     private final DocumentIngestRequester ingestRequester = mock(DocumentIngestRequester.class);
     private final DocumentService service = new DocumentService(documentRepository, documentVersionRepository,
             mock(BaselineDocumentRepository.class), fileObjectService, baselineService,
-            ingestRequester, accessChecker);
+            ingestRequester, accessChecker, null);
     private final CurrentMember pm = new CurrentMember(UUID.randomUUID(), UUID.randomUUID(), UUID.randomUUID(),
             CompanyRole.PM);
     private Project project;
@@ -72,6 +72,32 @@ class DocumentServiceTest {
         assertEquals("CTR-010", response.documentCode());
         assertEquals(1, response.documentVersionNo());
         assertEquals(null, response.createdBaselineId());
+    }
+
+    @Test
+    void 세부_유형과_메모를_저장하고_비우면_대표_세부_유형이다() {
+        when(documentRepository.findCodesStartingWith(any(Project.class), any())).thenReturn(List.of());
+        org.mockito.ArgumentCaptor<com.weave.project.entity.Document> doc = org.mockito.ArgumentCaptor.forClass(com.weave.project.entity.Document.class);
+        org.mockito.ArgumentCaptor<DocumentVersion> ver = org.mockito.ArgumentCaptor.forClass(DocumentVersion.class);
+
+        service.create(project.getProjectId(), pm, new DocumentCreateRequest("화면 설계서", DocumentType.FUNCTIONAL_SPEC, fileId,
+                null, null, null, com.weave.project.entity.enums.DocumentSubtype.SCREEN_DESIGN, " 1차 화면 "));
+        service.create(project.getProjectId(), pm, new DocumentCreateRequest("회의록", DocumentType.OTHER, fileId, null, null, null));
+
+        verify(documentRepository, org.mockito.Mockito.times(2)).save(doc.capture());
+        verify(documentVersionRepository, org.mockito.Mockito.times(2)).save(ver.capture());
+        assertEquals(com.weave.project.entity.enums.DocumentSubtype.SCREEN_DESIGN, doc.getAllValues().get(0).getDocumentSubtype());
+        assertEquals("1차 화면", ver.getAllValues().get(0).getVersionNote());
+        assertEquals(com.weave.project.entity.enums.DocumentSubtype.REFERENCE, doc.getAllValues().get(1).getDocumentSubtype());
+    }
+
+    @Test
+    void 세부_유형과_문서_유형이_맞지_않으면_거절한다() {
+        com.weave.global.exception.BusinessException error = org.junit.jupiter.api.Assertions.assertThrows(
+                com.weave.global.exception.BusinessException.class, () -> service.create(project.getProjectId(), pm,
+                        new DocumentCreateRequest("회의록", DocumentType.CONTRACT, fileId, null, null, null,
+                                com.weave.project.entity.enums.DocumentSubtype.MEETING_MINUTES, null)));
+        assertEquals(com.weave.project.exception.ProjectErrorCode.DOCUMENT_SUBTYPE_MISMATCH, error.getErrorCode());
     }
 
     @Test
