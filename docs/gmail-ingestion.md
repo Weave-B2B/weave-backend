@@ -41,6 +41,7 @@ Gmail ─watch─> Pub/Sub ─push─> POST /api/v1/mail/gmail/webhook (OIDC 검
 
 ## 구성
 
+- 웹훅은 앱 JWT 필터에서 제외 (#122). Pub/Sub이 Google OIDC 토큰을 Bearer로 보내 앱 JWT 검증이면 401이 남 → 검증은 `PubSubTokenVerifier`가 담당
 - 모듈 경계: mail → `ExternalMailIntakeFacade`(changerequest), `Agent1Facade`(common.ai), `OrchestrationFacade`(run)
 - `DecompositionResultHandler` → `DecompositionCompletedEvent`(function 수) → `MailDecompositionListener`(AFTER_COMMIT, `mailTaskExecutor`)
 - 스케줄러: watch 갱신 매일 03:00 KST(`app.gmail.watch-renew-cron`), 보정 동기화 1시간(`app.gmail.recovery-sync-ms`)
