@@ -87,6 +87,9 @@ class RunCoordinationWithEstimateTest {
 
         given(clock.instant()).willReturn(now.toInstant());
         given(clock.getZone()).willReturn(ZoneOffset.UTC);
+        // 최종 승인 시 검토 버전 동결에 쓰는 현재 항목·질문 개정 번호
+        given(changeRequestFacade.getReviewItems(any())).willReturn(new com.weave.changerequest.dto.ReviewItemsResponse(
+                reviewVersionId, changeRequestId, projectId, null, List.of(), List.of(), 3L, 1L));
 
         coordinationService = new RunCoordinationService(
                 runs, results, operations, coordinations, runStateService, commonFacade,
@@ -231,6 +234,8 @@ class RunCoordinationWithEstimateTest {
         verify(agreementFacade).createProposalVersion(any(), eq(actorId));
         verify(estimateFacade).createInternalApproval(eq(proposalVersionId), eq(actorId), any(), eq("PM 최종 승인"), eq("hash-prop-1"));
         verify(estimateFacade).confirmEstimateLines(eq(reviewVersionId), eq(actorId));
+        // 승인은 확정 행위라 협의안 생성 전에 검토 버전을 동결한다
+        verify(changeRequestFacade).freezeReviewVersion(any(), any(), eq(reviewVersionId), eq(3L), eq(1L), eq(actorId));
     }
 
     @Test

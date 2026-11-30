@@ -1039,6 +1039,12 @@ public class RunCoordinationService {
             }
         }
 
+        // 최종 검토 승인은 내부 승인 요청과 같은 확정 행위다. 협의안은 동결된 검토 버전에서만 만들 수 있으므로
+        // 여기서 동결한다(이미 동결돼 있으면 그대로). 같은 트랜잭션이라 협의안 생성이 실패하면 동결도 취소된다.
+        var reviewItems = changeRequestFacade.getReviewItems(cr.reviewVersionId());
+        changeRequestFacade.freezeReviewVersion(run.getProjectId(), run.getChangeRequestId(), cr.reviewVersionId(),
+                reviewItems.itemRevision(), reviewItems.questionRevision(), actorMemberId);
+
         ProposalResponse proposal = agreementFacade.createProposalVersion(
                 new ProposalCreateRequest(cr.reviewVersionId(), proposalText, totalProposedAmount, "KRW",
                         a3Node.path("pricing").path("input_hash").asText(null)),
