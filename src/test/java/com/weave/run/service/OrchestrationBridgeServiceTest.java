@@ -54,6 +54,7 @@ class OrchestrationBridgeServiceTest {
     @Mock private RunStateService runStateService;
     @Mock private AiOrchestrationClient aiOrchestrationClient;
     @Mock private RunCoordinationService runCoordinationService;
+    @Mock private com.weave.scope.facade.ScopeFacade scopeFacade;
 
     private ObjectMapper objectMapper;
     private OrchestrationBridgeService service;
@@ -78,7 +79,7 @@ class OrchestrationBridgeServiceTest {
         service = new OrchestrationBridgeService(
                 changeRequestFacade, analysisRunRepository, runResultRepository,
                 commonFacade, projectFacade, runStateService,
-                aiOrchestrationClient, objectMapper, dispatcher, runCoordinationService);
+                aiOrchestrationClient, objectMapper, dispatcher, runCoordinationService, scopeFacade);
     }
 
     private static SupervisorViewResponse view(UUID runId, String status, int revision, String runStatus) {
@@ -131,7 +132,13 @@ class OrchestrationBridgeServiceTest {
         var runId = run.getRunId();
         given(analysisRunRepository.findByChangeRequestId(cr)).willReturn(Optional.of(run));
         given(analysisRunRepository.findById(runId)).willReturn(Optional.of(run));
-        given(runCoordinationService.reanalyze(eq(actor), eq(runId), eq(run.getStateRevision()), any()))
+        var review = UUID.randomUUID(); var item = UUID.randomUUID();
+        given(changeRequestFacade.getCurrentReviewItems(cr)).willReturn(
+                new com.weave.changerequest.dto.CurrentReviewItems(cr, project, review, List.of(item)));
+        given(scopeFacade.getConfirmedJudgments(review)).willReturn(List.of(new com.weave.scope.dto.ConfirmedJudgmentView(
+                item, UUID.randomUUID(), UUID.randomUUID(), com.weave.scope.dto.ScopeStatus.IN_SCOPE, "기존 범위", null, OffsetDateTime.now())));
+        given(runCoordinationService.reanalyze(eq(actor), eq(runId), eq(run.getStateRevision()), any(),
+                eq(Map.of(item, "in_scope"))))
                 .willReturn(new com.weave.run.dto.RunDtos.StateChangeReceipt(runId, "op", 12L,
                         com.weave.run.entity.RunStatus.RUNNING, null, null, false));
         given(aiOrchestrationClient.getSupervisorView(actor, runId.toString())).willReturn(view(runId, "ready", 12, "RUNNING"));
