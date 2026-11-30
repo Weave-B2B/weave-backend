@@ -638,7 +638,8 @@ public class RunCoordinationService {
                 && !"NOT_REQUIRED".equals(status)) {
             CurrentReviewItems current = changeRequestFacade.getCurrentReviewItems(run.getChangeRequestId());
             if (current != null && current.reviewVersionId() != null) {
-                estimateFacade.assertMatchesAgent3(current.reviewVersionId(), a3Payload, actorMemberId);
+                estimateFacade.assertMatchesAgent3(current.reviewVersionId(),
+                        withReviewItemIds(run, current.reviewVersionId(), a3Payload), actorMemberId);
             }
         }
 
@@ -1010,7 +1011,8 @@ public class RunCoordinationService {
 
         if (hasEstimateLines && summary != null) {
             estimateFacade.assertCalculationApprovable(cr.reviewVersionId());
-            estimateFacade.assertMatchesAgent3(cr.reviewVersionId(), a3Node, actorMemberId);
+            estimateFacade.assertMatchesAgent3(cr.reviewVersionId(), withReviewItemIds(run, cr.reviewVersionId(), a3Node),
+                    actorMemberId);
         } else {
             // DB에 라인이 없으면 Agent 3 페이로드에서 금액 합산
             boolean anyEstimable = false;
