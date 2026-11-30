@@ -87,6 +87,16 @@ public class OrchestrationBridgeService {
                 projectId, request == null ? null : request.rateCardId());
         String rateCardId = effectiveRateCard.rateCardVersionId().toString();
 
+        UUID baselineId = projectFacade.getCurrentBaselineId(projectId);
+        if (baselineId == null) {
+            throw new BusinessException(GlobalErrorCode.CONFLICT,
+                    "프로젝트에 유효한 활성 기준선이 없습니다. 기준선을 먼저 확정하세요.");
+        }
+        var baselineSummary = projectFacade.getBaselineSummary(baselineId);
+        String baselineAsOf = baselineSummary != null && baselineSummary.baselineEffectiveDate() != null
+                ? baselineSummary.baselineEffectiveDate().toString()
+                : null;
+
         // 1. AI 서버 POST /api/v2/runs 호출하여 Run 생성 또는 기존 확인
         CreateRunPayload createPayload = new CreateRunPayload(
                 projectId.toString(),
@@ -98,7 +108,9 @@ public class OrchestrationBridgeService {
                         1,
                         cr.originalText(),
                         cr.receivedAt().toString(),
-                        List.of()
+                        List.of(),
+                        baselineId.toString(),
+                        baselineAsOf
                 ),
                 rateCardId
         );
@@ -434,7 +446,7 @@ public class OrchestrationBridgeService {
                     if (node.has("estimates")) {
                         estimateSummary.put("estimates", objectMapper.convertValue(node.get("estimates"), new TypeReference<List<Object>>() {}));
                     }
-                    for (String field : List.of("pricing", "plan_detail", "impact_workbook")) {
+                    for (String field : List.of("pricing", "plan_detail", "impact_workbook", "work_activity")) {
                         if (node.hasNonNull(field)) estimateSummary.put(field, objectMapper.convertValue(node.get(field), Object.class));
                     }
                 } catch (Exception e) {
@@ -454,7 +466,8 @@ public class OrchestrationBridgeService {
                 supervisor.documents() != null ? supervisor.documents() : Map.of(),
                 items,
                 latestScopeAnalysis,
-                estimateSummary
+                estimateSummary,
+                supervisor.assumptions() != null ? supervisor.assumptions() : List.of()
         );
     }
 }

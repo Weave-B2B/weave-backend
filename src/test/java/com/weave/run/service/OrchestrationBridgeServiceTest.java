@@ -14,6 +14,7 @@ import com.weave.changerequest.facade.ChangeRequestFacade;
 import com.weave.common.facade.CommonFacade;
 import com.weave.global.exception.BusinessException;
 import com.weave.global.util.BusinessTime;
+import com.weave.project.dto.BaselineSummary;
 import com.weave.project.dto.RateCardResponse;
 import com.weave.project.facade.ProjectFacade;
 import com.weave.project.dto.ImpactWorkbookReference;
@@ -139,12 +140,13 @@ class OrchestrationBridgeServiceTest {
     }
 
     @Test
-    @DisplayName("Supervisor 시작 시 합성 기본값을 쓰지 않고 프로젝트의 현재 유효 단가표 UUID를 전달한다")
+    @DisplayName("Supervisor 시작 시 합성 기본값을 쓰지 않고 프로젝트의 현재 유효 단가표 UUID와 활성 기준선을 전달한다")
     void startUsesCurrentProjectRateCardUuid() {
         UUID projectId = UUID.randomUUID();
         UUID crId = UUID.randomUUID();
         UUID actorId = UUID.randomUUID();
         UUID rateCardId = UUID.randomUUID();
+        UUID baselineId = UUID.randomUUID();
         UUID runId = UUID.randomUUID();
 
         given(changeRequestFacade.getLatestSourceContext(crId)).willReturn(
@@ -152,6 +154,9 @@ class OrchestrationBridgeServiceTest {
         given(projectFacade.findCurrentRateCard(projectId)).willReturn(Optional.of(
                 new RateCardResponse(rateCardId, 1, BusinessTime.today(), BigDecimal.valueOf(8), "KRW",
                         List.of(), OffsetDateTime.now(), actorId)));
+        given(projectFacade.getCurrentBaselineId(projectId)).willReturn(baselineId);
+        given(projectFacade.getBaselineSummary(baselineId)).willReturn(
+                new BaselineSummary(baselineId, java.time.LocalDate.of(2026, 11, 1)));
         ObjectNode runNode = objectMapper.createObjectNode();
         runNode.put("run_id", runId.toString());
         runNode.put("state_revision", 0);
@@ -167,6 +172,28 @@ class OrchestrationBridgeServiceTest {
         ArgumentCaptor<CreateRunPayload> captor = ArgumentCaptor.forClass(CreateRunPayload.class);
         verify(aiOrchestrationClient).createRun(eq(actorId), captor.capture());
         assertThat(captor.getValue().rateCardId()).isEqualTo(rateCardId.toString());
+        assertThat(captor.getValue().agent1Input().context().baselineId()).isEqualTo(baselineId.toString());
+        assertThat(captor.getValue().agent1Input().context().baselineAsOf()).isEqualTo("2026-11-01");
+    }
+
+    @Test
+    @DisplayName("프로젝트에 활성 기준선이 없으면 Run 생성 전에 중단한다")
+    void startFailsWhenNoCurrentBaseline() {
+        UUID projectId = UUID.randomUUID();
+        UUID crId = UUID.randomUUID();
+        UUID actorId = UUID.randomUUID();
+        UUID rateCardId = UUID.randomUUID();
+
+        given(changeRequestFacade.getLatestSourceContext(crId)).willReturn(
+                new ChangeRequestSourceContext(crId, projectId, "쿠폰 중복", UUID.randomUUID(), "요청 원문", OffsetDateTime.now()));
+        given(projectFacade.findCurrentRateCard(projectId)).willReturn(Optional.of(
+                new RateCardResponse(rateCardId, 1, BusinessTime.today(), BigDecimal.valueOf(8), "KRW",
+                        List.of(), OffsetDateTime.now(), actorId)));
+        given(projectFacade.getCurrentBaselineId(projectId)).willReturn(null);
+
+        assertThatThrownBy(() -> service.startOrchestration(projectId, crId, actorId, new TriggerRequest(null, true)))
+                .isInstanceOf(BusinessException.class)
+                .hasMessageContaining("활성 기준선");
     }
 
     @Test
