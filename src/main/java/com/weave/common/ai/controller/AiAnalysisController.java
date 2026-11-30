@@ -1,6 +1,7 @@
 package com.weave.common.ai.controller;
 
 import com.weave.common.ai.dto.AiAnalysisView;
+import com.weave.common.ai.dto.AiJobView;
 import com.weave.common.ai.service.AiAnalysisQueryService;
 import com.weave.global.auth.CurrentMember;
 import com.weave.global.auth.JwtCurrentMemberProvider;
@@ -11,6 +12,7 @@ import java.util.UUID;
 import lombok.RequiredArgsConstructor;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
+import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RestController;
 
@@ -32,5 +34,13 @@ public class AiAnalysisController {
         CurrentMember member = jwtCurrentMemberProvider.resolve(request)
                 .orElseThrow(() -> new BusinessException(GlobalErrorCode.UNAUTHORIZED));
         return aiAnalysisQueryService.getAnalysisForCompanyMember(aiAnalysisId, member.companyMemberId());
+    }
+
+    /** G-12: 재시도 가능한 FAILED 분석을 다시 QUEUED 처리하고 AI 서버로 재발행한다. */
+    @PostMapping("/ai-analyses/{aiAnalysisId}/retry")
+    public AiJobView retry(@PathVariable UUID aiAnalysisId, HttpServletRequest request) {
+        CurrentMember member = jwtCurrentMemberProvider.resolve(request)
+                .orElseThrow(() -> new BusinessException(GlobalErrorCode.UNAUTHORIZED));
+        return aiAnalysisQueryService.retryAnalysis(aiAnalysisId, member.companyMemberId());
     }
 }

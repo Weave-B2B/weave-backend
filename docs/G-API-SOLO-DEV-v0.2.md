@@ -18,10 +18,10 @@
 - G-20 회사 구성원 역할/승인 권한/상태 변경
 - G-21 역할별 행동 권한 조회
 - G-17 AI 분석 상태·결과 조회 (2026-11-20 추가, #108)
+- G-12 AI 분석 재시도 (2026-11-30 추가, #134)
 
 ## 아직 별도 합의가 필요한 범위
 
-- G-12 AI 분석 재시도: 실제 AI 실행 주체와 재시도 가능 상태를 AI 실행 계층과 합의해야 한다.
 - G-13 실패 작업 조회: 실패 상태 정의와 작업 데이터 소유권을 AI 파트와 합의해야 한다.
 - G-14 변경 요청 상태 요약: 변경 요청 서비스와 요약 책임 및 API 계약을 합의해야 한다.
 
@@ -43,12 +43,14 @@
 | G-20 | PATCH | `/api/v1/companies/{companyId}/members/{companyMemberId}` | 역할/승인권한/상태 변경 |
 | G-21 | GET | `/api/v1/roles/{role}/permissions` | 역할별 행동 권한 목록 조회 |
 | G-17 | GET | `/api/v1/ai-analyses/{aiAnalysisId}` | AI 분석 상태·결과·오류 코드·재시도 가능 여부 조회 (JWT + `X-Company-Id` 필요) |
+| G-12 | POST | `/api/v1/ai-analyses/{aiAnalysisId}/retry` | 재시도 가능한 FAILED 분석을 같은 행으로 QUEUED 처리해 재발행 |
 
 ## 권한 및 상태 정책 주의
 
 - `OWNER`, `ADMIN`, `COMPANY_ADMIN`은 회사 구성원 관리 권한으로 초기 구현했다. 회사 구성원 목록 조회는 `OWNER`, `ADMIN`, `COMPANY_ADMIN`, `PM`에게 허용한다. 감사 이력 조회는 관리자 역할만 허용한다.
 - 프로젝트 구성원 관리는 회사 관리자 또는 해당 프로젝트의 `PM`/`PROJECT_MANAGER`에게 허용하는 초기 정책이다.
 - G-17 AI 분석 조회는 활성 회사 구성원이면서 회사 관리자이거나 **분석 대상 프로젝트의 현재 구성원**일 때만 허용한다. 미인증은 401, 권한 없음·대상 없음은 존재를 숨기기 위해 같은 404로 응답한다. 분석 대상 프로젝트는 분석 유형별로 파트 경계를 지켜 확인한다(B: `review_version_id` → B Facade, A: `DOC_REVIEW` → `document_review`).
+- G-12 재시도는 G-17과 같은 인가를 쓰고, `FAILED` + `retryable=true` + AI 서버가 처리하는 유형일 때만 허용한다. 그 외는 409 `COMMON_AI_ANALYSIS_NOT_RETRYABLE`. 같은 분석 행을 `QUEUED`로 되돌리고 `retry_count`를 올린 뒤 원본 `input_snapshot`으로 재발행한다(새 행을 만들지 않음).
 - G-09에서 허용하는 프로젝트 역할 값은 `PM`, `PROJECT_MANAGER`, `APPROVER`, `MEMBER`, `DEVELOPER`, `VIEWER`다. 팀이 역할값을 확정하면 반드시 해당 목록을 조정해야 한다.
 - 회사 구성원 상태는 `INVITED`, `ACTIVE`, `INACTIVE`, `SUSPENDED`를 초기 허용값으로 사용한다.
 - G-21 권한표는 코드 내 초기 매핑이며, 팀 합의 전에는 확정된 보안 정책으로 보아서는 안 된다.
