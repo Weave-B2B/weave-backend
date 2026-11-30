@@ -11,6 +11,9 @@ import com.weave.agreement.dto.AgreementDtos.ProposalCreateRequest;
 import com.weave.agreement.dto.AgreementDtos.ProposalResponse;
 import com.weave.agreement.facade.AgreementFacade;
 import com.weave.changerequest.dto.CurrentReviewItems;
+import com.weave.changerequest.dto.SaveRequestItemsRequest;
+import com.weave.common.ai.dto.agent1.Agent1Response;
+import com.weave.common.ai.facade.AiAnalysisFacade;
 import com.weave.changerequest.facade.ChangeRequestFacade;
 import com.weave.common.facade.CommonFacade;
 import com.weave.estimate.facade.EstimateFacade;
@@ -52,6 +55,7 @@ import java.time.Clock;
 import java.time.OffsetDateTime;
 import java.util.ArrayList;
 import java.util.Collections;
+import java.util.HashMap;
 import java.util.HexFormat;
 import java.util.Iterator;
 import java.util.LinkedHashMap;
@@ -209,6 +213,10 @@ public class RunCoordinationService {
                     results.save(RunResult.of(runId, request.agentType(), request.resultId(), revision,
                             request.executionStatus(), request.upstreamResultIds(), payload, now));
 
+                    if (request.agentType() == AgentType.AGENT1
+                            && request.executionStatus() == ResultExecutionStatus.COMPLETED) {
+                        trySyncRequestItems(run, request.resultPayload(), actorMemberId);
+                    }
                     if (request.agentType() == AgentType.AGENT3
                             && request.executionStatus() == ResultExecutionStatus.COMPLETED) {
                         JsonNode payloadNode = request.resultPayload();
@@ -841,13 +849,111 @@ public class RunCoordinationService {
         return OffsetDateTime.now(clock);
     }
 
+    /**
+     * 총괄 오케스트레이션의 Agent 1 항목을 현재 검토 버전(초안)의 요청 항목으로 등록한다.
+     * '요청 분석 및 근거' 경로와 같은 변환·저장을 써서, 이후 견적 동기화·항목 판단·최종 승인이 같은 항목을 본다.
+     * 검토 버전이 없거나 이미 확정된 경우에는 건너뛴다.
+     */
+    private void trySyncRequestItems(AnalysisRun run, JsonNode agent1Output, UUID actorMemberId) {
+        if (changeRequestFacade == null || agent1Output == null) {
+            return;
+        }
+        CurrentReviewItems cr = changeRequestFacade.getCurrentReviewItems(run.getChangeRequestId());
+        if (cr == null || cr.reviewVersionId() == null) {
+            return;
+        }
+        var draft = changeRequestFacade.findDraftReview(cr.reviewVersionId()).orElse(null);
+        if (draft == null) {
+            return;
+        }
+        Agent1Response response;
+        try {
+            response = objectMapper.treeToValue(agent1Output, Agent1Response.class);
+        } catch (JsonProcessingException | IllegalArgumentException e) {
+            return;
+        }
+        var source = changeRequestFacade.getLatestSourceContext(run.getChangeRequestId());
+        var items = AiAnalysisFacade.toRequestItems(response, source);
+        if (items.isEmpty()) {
+            return;
+        }
+        changeRequestFacade.saveRequestItems(cr.projectId(), run.getChangeRequestId(), cr.reviewVersionId(),
+                actorMemberId, new SaveRequestItemsRequest(draft.itemRevision(), "총괄 Agent 1 요청 구조화 반영", items));
+    }
+
     private void trySyncEstimateLines(AnalysisRun run, JsonNode agent3Output, UUID actorMemberId) {
         if (changeRequestFacade == null || estimateFacade == null) {
             return;
         }
         CurrentReviewItems cr = changeRequestFacade.getCurrentReviewItems(run.getChangeRequestId());
         if (cr != null && cr.reviewVersionId() != null) {
-            estimateFacade.syncEstimateLines(cr.reviewVersionId(), agent3Output, actorMemberId);
+            estimateFacade.syncEstimateLines(cr.reviewVersionId(), withReviewItemIds(run, cr.reviewVersionId(), agent3Output),
+                    actorMemberId);
+        }
+    }
+
+    /**
+     * Agent 3 결과의 item_ids(총괄 항목 ID)를 검토 버전 요청 항목 ID로 바꾼다.
+     * 총괄 항목은 Agent 1 결과로 검토 버전에 등록되므로, 항목 유형·내용이 같은 요청 항목과 짝짓는다
+     * (저장 순서는 조회 순서와 다를 수 있어 순서로 맞추지 않는다). 짝이 없는 ID는 그대로 둔다.
+     */
+    JsonNode withReviewItemIds(AnalysisRun run, UUID reviewVersionId, JsonNode agent3Output) {
+        String a1ResultId = run.agent(AgentType.AGENT1).getCurrentResultId();
+        if (a1ResultId == null || agent3Output == null) {
+            return agent3Output;
+        }
+        Agent1Response a1;
+        try {
+            a1 = objectMapper.treeToValue(parse(results.findByRunIdAndResultId(run.getRunId(), a1ResultId)
+                    .map(RunResult::getResultPayload).orElse("{}")), Agent1Response.class);
+        } catch (JsonProcessingException | IllegalArgumentException e) {
+            return agent3Output;
+        }
+        if (a1.items() == null || a1.items().isEmpty()) {
+            return agent3Output;
+        }
+        List<com.weave.changerequest.dto.ReviewItemsResponse.Item> remaining =
+                new ArrayList<>(changeRequestFacade.getReviewItems(reviewVersionId).items());
+        Map<String, String> ids = new HashMap<>();
+        for (Agent1Response.ItemDto item : a1.items()) {
+            if (item.itemId() == null || item.text() == null || item.text().isBlank()) {
+                continue;
+            }
+            String type = item.itemType() == null || item.itemType().isBlank() ? "function" : item.itemType().trim().toLowerCase();
+            String content = item.text().trim();
+            for (var it = remaining.iterator(); it.hasNext(); ) {
+                var candidate = it.next();
+                if (content.equals(candidate.content()) && type.equalsIgnoreCase(candidate.itemType())) {
+                    ids.put(item.itemId(), candidate.requestItemId().toString());
+                    it.remove();
+                    break;
+                }
+            }
+        }
+        if (ids.isEmpty()) {
+            return agent3Output;
+        }
+        JsonNode copy = agent3Output.deepCopy();
+        replaceItemIds(copy, ids);
+        return copy;
+    }
+
+    private static void replaceItemIds(JsonNode node, Map<String, String> ids) {
+        if (node instanceof ObjectNode object) {
+            object.fields().forEachRemaining(entry -> {
+                if ("item_ids".equals(entry.getKey()) && entry.getValue() instanceof ArrayNode array) {
+                    for (int i = 0; i < array.size(); i++) {
+                        String mapped = ids.get(array.get(i).asText());
+                        if (mapped != null) {
+                            array.set(i, array.textNode(mapped));
+                        }
+                    }
+                } else {
+                    replaceItemIds(entry.getValue(), ids);
+                }
+            });
+        } else if (node instanceof ArrayNode array) {
+            array.forEach(child -> replaceItemIds(child, ids));
         }
     }
 
