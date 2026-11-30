@@ -1,7 +1,12 @@
 package com.weave.common.ai.controller;
 
 import com.weave.common.ai.dto.AiAnalysisView;
-import com.weave.common.ai.service.AiAnalysisService;
+import com.weave.common.ai.service.AiAnalysisQueryService;
+import com.weave.global.auth.CurrentMember;
+import com.weave.global.auth.JwtCurrentMemberProvider;
+import com.weave.global.exception.BusinessException;
+import com.weave.global.exception.GlobalErrorCode;
+import jakarta.servlet.http.HttpServletRequest;
 import java.util.UUID;
 import lombok.RequiredArgsConstructor;
 import org.springframework.web.bind.annotation.GetMapping;
@@ -11,17 +16,21 @@ import org.springframework.web.bind.annotation.RestController;
 
 /**
  * G. AI 분석 API — G-17 상태·결과 조회, G-12 재시도, G-13 실패 작업 목록
+ * G-17은 로그인 사용자가 해당 분석 대상 프로젝트를 볼 수 있을 때만 노출한다(인가 없이 결과·입력을 공개하지 않음).
  */
 @RestController
 @RequestMapping("/api/v1")
 @RequiredArgsConstructor
 public class AiAnalysisController {
 
-    private final AiAnalysisService aiAnalysisService;
+    private final AiAnalysisQueryService aiAnalysisQueryService;
+    private final JwtCurrentMemberProvider jwtCurrentMemberProvider;
 
     /** G-17: AI 분석의 상태·결과·오류 코드·재시도 가능 여부를 조회한다. */
     @GetMapping("/ai-analyses/{aiAnalysisId}")
-    public AiAnalysisView get(@PathVariable UUID aiAnalysisId) {
-        return aiAnalysisService.get(aiAnalysisId);
+    public AiAnalysisView get(@PathVariable UUID aiAnalysisId, HttpServletRequest request) {
+        CurrentMember member = jwtCurrentMemberProvider.resolve(request)
+                .orElseThrow(() -> new BusinessException(GlobalErrorCode.UNAUTHORIZED));
+        return aiAnalysisQueryService.getAnalysisForCompanyMember(aiAnalysisId, member.companyMemberId());
     }
 }
