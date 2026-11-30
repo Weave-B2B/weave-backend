@@ -42,12 +42,13 @@
 | G-19 | POST | `/api/v1/companies/{companyId}/members` | 회사 초대 레코드 생성 |
 | G-20 | PATCH | `/api/v1/companies/{companyId}/members/{companyMemberId}` | 역할/승인권한/상태 변경 |
 | G-21 | GET | `/api/v1/roles/{role}/permissions` | 역할별 행동 권한 목록 조회 |
-| G-17 | GET | `/api/v1/ai-analyses/{aiAnalysisId}` | AI 분석 상태·결과·오류 코드·재시도 가능 여부 조회 |
+| G-17 | GET | `/api/v1/ai-analyses/{aiAnalysisId}` | AI 분석 상태·결과·오류 코드·재시도 가능 여부 조회 (JWT + `X-Company-Id` 필요) |
 
 ## 권한 및 상태 정책 주의
 
 - `OWNER`, `ADMIN`, `COMPANY_ADMIN`은 회사 구성원 관리 권한으로 초기 구현했다. 회사 구성원 목록 조회는 `OWNER`, `ADMIN`, `COMPANY_ADMIN`, `PM`에게 허용한다. 감사 이력 조회는 관리자 역할만 허용한다.
 - 프로젝트 구성원 관리는 회사 관리자 또는 해당 프로젝트의 `PM`/`PROJECT_MANAGER`에게 허용하는 초기 정책이다.
+- G-17 AI 분석 조회는 활성 회사 구성원이면서 회사 관리자이거나 **분석 대상 프로젝트의 현재 구성원**일 때만 허용한다. 미인증은 401, 권한 없음·대상 없음은 존재를 숨기기 위해 같은 404로 응답한다. 분석 대상 프로젝트는 분석 유형별로 파트 경계를 지켜 확인한다(B: `review_version_id` → B Facade, A: `DOC_REVIEW` → `document_review`).
 - G-09에서 허용하는 프로젝트 역할 값은 `PM`, `PROJECT_MANAGER`, `APPROVER`, `MEMBER`, `DEVELOPER`, `VIEWER`다. 팀이 역할값을 확정하면 반드시 해당 목록을 조정해야 한다.
 - 회사 구성원 상태는 `INVITED`, `ACTIVE`, `INACTIVE`, `SUSPENDED`를 초기 허용값으로 사용한다.
 - G-21 권한표는 코드 내 초기 매핑이며, 팀 합의 전에는 확정된 보안 정책으로 보아서는 안 된다.
