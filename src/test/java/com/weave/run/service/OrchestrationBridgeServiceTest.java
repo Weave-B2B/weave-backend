@@ -53,6 +53,7 @@ class OrchestrationBridgeServiceTest {
     @Mock private ProjectFacade projectFacade;
     @Mock private RunStateService runStateService;
     @Mock private AiOrchestrationClient aiOrchestrationClient;
+    @Mock private RunCoordinationService runCoordinationService;
 
     private ObjectMapper objectMapper;
     private OrchestrationBridgeService service;
@@ -77,7 +78,7 @@ class OrchestrationBridgeServiceTest {
         service = new OrchestrationBridgeService(
                 changeRequestFacade, analysisRunRepository, runResultRepository,
                 commonFacade, projectFacade, runStateService,
-                aiOrchestrationClient, objectMapper, dispatcher);
+                aiOrchestrationClient, objectMapper, dispatcher, runCoordinationService);
     }
 
     private static SupervisorViewResponse view(UUID runId, String status, int revision, String runStatus) {
@@ -119,6 +120,24 @@ class OrchestrationBridgeServiceTest {
         assertThat(service.step(project, cr, actor, 3).status()).isEqualTo("running");
         assertThat(dispatcher.sent).containsExactly(actor + ":" + runId + ":3");
         verify(aiOrchestrationClient, org.mockito.Mockito.never()).stepSupervisor(any(), any(), org.mockito.ArgumentMatchers.anyInt());
+    }
+
+    @Test
+    @DisplayName("AI 재분석: 1차 결과는 두고 영향 산정부터 다시 하도록 상태를 바꾼 뒤 실행을 AI에 맡긴다")
+    void reanalyzeMarksImpactForRerunAndDispatches() {
+        dispatcher.async = true;
+        var project = UUID.randomUUID(); var cr = UUID.randomUUID(); var actor = UUID.randomUUID();
+        var run = AnalysisRun.create(project, cr, actor, OffsetDateTime.now());
+        var runId = run.getRunId();
+        given(analysisRunRepository.findByChangeRequestId(cr)).willReturn(Optional.of(run));
+        given(analysisRunRepository.findById(runId)).willReturn(Optional.of(run));
+        given(runCoordinationService.reanalyze(eq(actor), eq(runId), eq(run.getStateRevision()), any()))
+                .willReturn(new com.weave.run.dto.RunDtos.StateChangeReceipt(runId, "op", 12L,
+                        com.weave.run.entity.RunStatus.RUNNING, null, null, false));
+        given(aiOrchestrationClient.getSupervisorView(actor, runId.toString())).willReturn(view(runId, "ready", 12, "RUNNING"));
+
+        assertThat(service.reanalyze(project, cr, actor).status()).isEqualTo("running");
+        assertThat(dispatcher.sent).containsExactly(actor + ":" + runId + ":12");
     }
 
     @Test

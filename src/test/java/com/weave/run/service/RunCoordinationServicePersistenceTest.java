@@ -227,6 +227,40 @@ class RunCoordinationServicePersistenceTest {
     }
 
     @Test
+    @DisplayName("초안 모드의 확인 필요 사항(비차단 질문)에 답하면 답만 기록하고 실행 상태·결과는 그대로 둔다")
+    void draftQuestionAnswer_isRecordedWithoutRestartingRun() {
+        ObjectNode coordState = mapper.createObjectNode();
+        coordState.put("contract_version", "run-coordination/1");
+        ArrayNode questions = coordState.putArray("questions");
+        ObjectNode q = questions.addObject();
+        q.put("question_id", "q-draft");
+        q.put("field", "clarification");
+        q.put("text", "변경할 조건은 무엇인가요?");
+        q.put("blocking", false);
+        q.put("status", "open");
+        q.put("stage", "agent1");
+        q.putNull("answer");
+        coordState.putObject("quote_links");
+        coordState.putObject("research_attempts");
+        coordState.put("llm_calls", 0);
+        coordState.put("segment_llm_calls", 3);
+        coordState.put("segment_steps", 2);
+        coordState.putArray("answers");
+        coordinationService.saveCoordination(actor, runId, new SaveCoordinationRequest(0L, "op-save-draft", coordState));
+
+        coordinationService.answerQuestion(actor, runId,
+                new AnswerQuestionRequest(1L, "op-ans-draft", "q-draft", "점수·순위 조건", "pm", "provided"));
+
+        CoordinatedRunView view = coordinationService.getCoordinatedRun(actor, runId);
+        JsonNode qSaved = view.coordination().path("questions").get(0);
+        assertThat(qSaved.path("status").asText()).isEqualTo("resolved");
+        assertThat(view.coordination().path("answers").size()).isEqualTo(1);
+        // 재분석 전까지 실행을 다시 돌리지 않는다: 실행 단계 계수와 에이전트 결과를 건드리지 않는다
+        assertThat(view.coordination().path("segment_steps").asInt()).isEqualTo(2);
+        assertThat(view.state().agents().values()).noneMatch(agent -> agent.stale());
+    }
+
+    @Test
     @DisplayName("PM이 '모름'으로 답변해도 질문은 resolved되고 RUNNING 전환되며, 이후 null 필드가 포함된 saveCoordination이 정상 동작한다")
     void questionsAndAnswers_unknown_and_subsequent_saveCoordination() {
         ObjectNode coordState = mapper.createObjectNode();
