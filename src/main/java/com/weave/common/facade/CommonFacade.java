@@ -7,6 +7,7 @@ import com.weave.common.dto.ProjectRole;
 import com.weave.common.entity.CompanyMember;
 import com.weave.common.entity.ProjectMember;
 import com.weave.common.exception.CommonErrorCode;
+import com.weave.common.service.RolePermissionService;
 import com.weave.common.repository.CompanyMemberRepository;
 import com.weave.common.repository.ProjectMemberRepository;
 import com.weave.common.service.AuditEventService;
@@ -43,6 +44,24 @@ public class CommonFacade {
         requireActiveMember(companyMemberId);
         if (!projectMemberRepository.existsByProjectIdAndCompanyMember_CompanyMemberIdAndRemovedAtIsNull(
                 projectId, companyMemberId)) throw new BusinessException(GlobalErrorCode.FORBIDDEN);
+    }
+
+    /**
+     * G 자체 API(G-17 등)용: active 회사 구성원 + 회사 관리 역할 또는 현재 프로젝트 배정이 있어야 한다.
+     * 프로젝트 배정만 보고 회사가 다른 구성원을 허용하지 않는다. 권한이 없으면 대상 존재를 숨기기 위해 404로 응답한다.
+     */
+    @Transactional(readOnly = true)
+    public void assertAiAnalysisReadAccess(UUID companyMemberId, UUID projectId) {
+        CompanyMember member = requireActiveMember(companyMemberId);
+        if (RolePermissionService.canManageCompanyMembers(member.getMemberRole())) return;
+        boolean projectMember = member.getCompany() != null
+                && projectId != null
+                && projectFacade.findMembershipContext(projectId)
+                .map(context -> member.getCompany().getCompanyId().equals(context.companyId()))
+                .orElse(false)
+                && projectMemberRepository.existsByProjectIdAndCompanyMember_CompanyMemberIdAndRemovedAtIsNull(
+                projectId, companyMemberId);
+        if (!projectMember) throw new BusinessException(GlobalErrorCode.NOT_FOUND, "AI 분석을 찾을 수 없습니다.");
     }
 
     @Transactional(readOnly = true)

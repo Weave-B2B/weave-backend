@@ -61,7 +61,7 @@ public class JwtSecurityConfiguration implements WebMvcConfigurer {
                         .requestMatchers(HttpMethod.POST, "/api/v1/companies").authenticated()
                         .requestMatchers("/api/v1/users/me/**").authenticated()
                         .requestMatchers("/api/v1/users/me", "/api/v1/companies/*/members", "/api/v1/companies/*/audit-events/**",
-                                "/api/v1/projects/*/members/**", "/api/v1/roles/*/permissions").authenticated()
+                                "/api/v1/projects/*/members/**", "/api/v1/roles/*/permissions", "/api/v1/ai-analyses/**").authenticated()
                         .anyRequest().permitAll())
                 .oauth2ResourceServer(oauth -> oauth
                         .bearerTokenResolver(bearerTokenResolver())
