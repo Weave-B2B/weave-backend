@@ -82,6 +82,8 @@ public class OrchestrationBridgeService {
         if (!cr.hasSource()) {
             throw new BusinessException(GlobalErrorCode.INVALID_INPUT, "원문(RequestSource)이 없는 변경 요청은 분석할 수 없습니다.");
         }
+        // 최종 승인·항목 판단은 검토 버전에 연결된다. AI 작업 화면에서 바로 시작해도 v1이 있게 한다
+        changeRequestFacade.ensureCurrentReviewVersion(projectId, changeRequestId, actorMemberId);
 
         RateCardResponse effectiveRateCard = resolveEffectiveRateCard(
                 projectId, request == null ? null : request.rateCardId());
