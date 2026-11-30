@@ -65,6 +65,7 @@ public class OrchestrationBridgeService {
     private final AiOrchestrationClient aiOrchestrationClient;
     private final ObjectMapper objectMapper;
     private final OrchestrationDispatcher orchestrationDispatcher;
+    private final RunCoordinationService runCoordinationService;
 
     /**
      * 오케스트레이션 시작/실행 트리거
@@ -328,6 +329,20 @@ public class OrchestrationBridgeService {
         orchestrationDispatcher.dispatch(actor, runId, revision);
         log.info("오케스트레이션 이어 실행 요청: runId={}, revision={}", runId, revision);
         return aiOrchestrationClient.getSupervisorView(actor, runId.toString());
+    }
+
+    /**
+     * PM의 'AI 재분석': 1차 결과(항목·범위 판단)는 두고 PM이 바꾼 내용(답변·판단 등)을 반영해
+     * 영향 산정·문서 초안부터 다시 만든다. 실행은 AI에 맡기고 바로 돌아온다.
+     */
+    @Transactional(propagation = Propagation.NOT_SUPPORTED)
+    public OrchestrationView reanalyze(UUID projectId, UUID changeRequestId, UUID actor) {
+        UUID runId = requireRun(projectId, changeRequestId, actor);
+        commonFacade.assertChangeRequestPermission(actor, projectId, ChangeRequestAction.ANALYZE);
+        AnalysisRun run = analysisRunRepository.findById(runId)
+                .orElseThrow(() -> new BusinessException(GlobalErrorCode.NOT_FOUND, "분석 Run을 찾을 수 없습니다."));
+        var receipt = runCoordinationService.reanalyze(actor, runId, run.getStateRevision(), "reanalyze-" + UUID.randomUUID());
+        return buildOrchestrationView(runId, execute(actor, runId, (int) receipt.stateRevision()));
     }
 
     /**

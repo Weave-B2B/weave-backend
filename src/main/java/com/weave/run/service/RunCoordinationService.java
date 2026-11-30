@@ -80,6 +80,7 @@ public class RunCoordinationService {
     private static final String FINAL_REVIEW_DECISION = "FINAL_REVIEW_DECISION";
     private static final String RESERVE_LLM = "RESERVE_LLM_ATTEMPT";
     private static final String RESUME = "RESUME_RUN";
+    private static final String REANALYZE = "REANALYZE_RUN";
 
     private final AnalysisRunRepository runs;
     private final RunResultRepository results;
@@ -418,14 +419,17 @@ public class RunCoordinationService {
                     ansNode.put("answered_at", now.toString());
                     ansNode.put("verified", false);
 
-                    if (!hasOpenBlockingQuestions(coordState)) {
+                    // 초안 모드의 확인 필요 사항(비차단 질문)은 답만 기록한다. 실행을 다시 돌리지 않고
+                    // PM이 'AI 재분석'을 누를 때 영향 산정에 반영된다(범위 판단은 다시 하지 않는다)
+                    boolean draftQuestion = !targetQuestion.path("blocking").asBoolean(true);
+                    if (!draftQuestion && !hasOpenBlockingQuestions(coordState)) {
                         run.setRunStatus(RunStatus.RUNNING);
                         run.clearPendingReview(now);
                         coordState.put("segment_steps", 0);
                         coordState.put("segment_llm_calls", 0);
                     }
 
-                    if (!unknown) {
+                    if (!unknown && !draftQuestion) {
                         String stage = targetQuestion.path("stage").asText("agent2");
                         if ("agent1".equals(stage)) {
                             run.markAgentStale(AgentType.AGENT1);
@@ -566,6 +570,41 @@ public class RunCoordinationService {
                     coord.update(serialize(coordState), coord.getExecutionLeases(), null, now);
 
                     return new StateChangeReceipt(runId, request.operationId(), run.getStateRevision(),
+                            run.getStatus(), null, null, false);
+                }, StateChangeReceipt.class);
+    }
+
+    /**
+     * PM의 'AI 재분석': 1차 결과(항목·범위 판단)는 그대로 두고, 그 뒤 PM이 바꾼 내용(답변·판단 등)을 반영해
+     * 영향 산정·문서 초안부터 다시 만든다. 확정(COMPLETED)된 분석과 실행 중인 분석은 재분석하지 않는다.
+     */
+    @Transactional
+    public StateChangeReceipt reanalyze(UUID actorMemberId, UUID runId, long expectedStateRevision, String operationId) {
+        return write(actorMemberId, runId, operationId, REANALYZE, digest(REANALYZE, java.util.Map.of(
+                        "expectedStateRevision", expectedStateRevision, "operationId", operationId)),
+                expectedStateRevision, (run, coord) -> {
+                    Map<String, ExecutionLeaseView> leases = parseLeases(coord.getExecutionLeases());
+                    OffsetDateTime now = now();
+                    boolean executing = leases.values().stream().anyMatch(lease -> lease.expiresAt().isAfter(now));
+                    if (run.getStatus() == RunStatus.COMPLETED) {
+                        throw invalid("최종 승인된 분석은 재분석할 수 없습니다.");
+                    }
+                    if (executing) {
+                        throw invalid("AI 분석이 진행 중입니다. 끝난 뒤 다시 시도해 주세요.");
+                    }
+                    if (run.agent(AgentType.AGENT3).getCurrentResultId() == null) {
+                        throw invalid("아직 1차 분석 결과가 없습니다.");
+                    }
+                    ObjectNode coordState = (ObjectNode) parse(coord.getCoordinationState());
+                    run.markAgentStale(AgentType.AGENT3);
+                    run.setRunStatus(RunStatus.RUNNING);
+                    run.clearPendingReview(now);
+                    run.touchRevision(now);
+                    coordState.putNull("hold_reason");
+                    coordState.put("segment_steps", 0);
+                    coordState.put("segment_llm_calls", 0);
+                    coord.update(serialize(coordState), coord.getExecutionLeases(), null, now);
+                    return new StateChangeReceipt(runId, operationId, run.getStateRevision(),
                             run.getStatus(), null, null, false);
                 }, StateChangeReceipt.class);
     }
