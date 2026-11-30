@@ -5,11 +5,13 @@ import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.weave.common.ai.dto.AiAnalysisView;
+import com.weave.common.ai.dto.AiJobView;
 import com.weave.common.ai.service.AiAnalysisQueryService;
 import com.weave.global.auth.CompanyRole;
 import com.weave.global.auth.CurrentMember;
@@ -90,5 +92,28 @@ class AiAnalysisControllerTest {
         mvc.perform(get(base))
                 .andExpect(status().isNotFound())
                 .andExpect(jsonPath("$.code").value("GLOBAL_NOT_FOUND"));
+    }
+
+    @Test
+    @DisplayName("G-12 재시도는 QUEUED 작업을 돌려준다")
+    void retry_ok() throws Exception {
+        when(queryService.retryAnalysis(id, companyMemberId)).thenReturn(new AiJobView(id, "QUEUED"));
+
+        mvc.perform(post(base + "/retry"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.aiAnalysisId").value(id.toString()))
+                .andExpect(jsonPath("$.status").value("QUEUED"));
+        verify(queryService).retryAnalysis(id, companyMemberId);
+    }
+
+    @Test
+    @DisplayName("G-12 재시도 불가는 409 COMMON_AI_ANALYSIS_NOT_RETRYABLE")
+    void retry_conflict() throws Exception {
+        when(queryService.retryAnalysis(id, companyMemberId))
+                .thenThrow(new BusinessException(com.weave.common.exception.CommonErrorCode.AI_ANALYSIS_NOT_RETRYABLE));
+
+        mvc.perform(post(base + "/retry"))
+                .andExpect(status().isConflict())
+                .andExpect(jsonPath("$.code").value("COMMON_AI_ANALYSIS_NOT_RETRYABLE"));
     }
 }
