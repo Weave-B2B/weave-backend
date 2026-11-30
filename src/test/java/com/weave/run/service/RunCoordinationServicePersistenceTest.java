@@ -247,6 +247,8 @@ class RunCoordinationServicePersistenceTest {
         coordState.put("segment_steps", 2);
         coordState.putArray("answers");
         coordinationService.saveCoordination(actor, runId, new SaveCoordinationRequest(0L, "op-save-draft", coordState));
+        // 비차단 질문만 있으면 답을 기다리지 않고 실행 중(RUNNING)이다. 이 상태에서도 답할 수 있어야 한다
+        assertThat(coordinationService.getCoordinatedRun(actor, runId).state().status()).isNotEqualTo(RunStatus.WAITING_INPUT);
 
         coordinationService.answerQuestion(actor, runId,
                 new AnswerQuestionRequest(1L, "op-ans-draft", "q-draft", "점수·순위 조건", "pm", "provided"));

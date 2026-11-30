@@ -363,9 +363,6 @@ public class RunCoordinationService {
     public StateChangeReceipt answerQuestion(UUID actorMemberId, UUID runId, AnswerQuestionRequest request) {
         return write(actorMemberId, runId, request.operationId(), ANSWER_QUESTION, digest(ANSWER_QUESTION, request),
                 request.expectedStateRevision(), (run, coord) -> {
-                    if (run.getStatus() != RunStatus.WAITING_INPUT) {
-                        throw invalid("Question is not open for answers");
-                    }
                     ObjectNode coordState = (ObjectNode) parse(coord.getCoordinationState());
                     ArrayNode questions = (ArrayNode) coordState.path("questions");
                     ObjectNode targetQuestion = null;
@@ -376,6 +373,12 @@ public class RunCoordinationService {
                         }
                     }
                     if (targetQuestion == null || !"open".equals(targetQuestion.path("status").asText())) {
+                        throw invalid("Question is not open for answers");
+                    }
+                    // 필수 질문은 답을 기다리는 동안(WAITING_INPUT)만 받는다. 초안 모드의 확인 필요 사항(비차단)은
+                    // 초안 완료 뒤에도 답할 수 있고, 최종 승인 전까지 받는다(답은 AI 재분석 때 반영)
+                    boolean blockingQuestion = targetQuestion.path("blocking").asBoolean(true);
+                    if (blockingQuestion ? run.getStatus() != RunStatus.WAITING_INPUT : run.getStatus() == RunStatus.COMPLETED) {
                         throw invalid("Question is not open for answers");
                     }
 
