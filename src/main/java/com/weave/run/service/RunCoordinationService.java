@@ -583,6 +583,16 @@ public class RunCoordinationService {
      */
     @Transactional
     public StateChangeReceipt reanalyze(UUID actorMemberId, UUID runId, long expectedStateRevision, String operationId) {
+        return reanalyze(actorMemberId, runId, expectedStateRevision, operationId, Map.of());
+    }
+
+    /**
+     * pmJudgments: 검토 버전 요청 항목 ID → PM이 확정한 범위 판단(in_scope·out_of_scope·unclear).
+     * 총괄 항목 ID로 바꿔 조율 상태(pm_judgments)에 넣으면, 영향 산정이 AI 범위 판단보다 이 판단을 우선한다.
+     */
+    @Transactional
+    public StateChangeReceipt reanalyze(UUID actorMemberId, UUID runId, long expectedStateRevision, String operationId,
+                                        Map<UUID, String> pmJudgments) {
         return write(actorMemberId, runId, operationId, REANALYZE, digest(REANALYZE, java.util.Map.of(
                         "expectedStateRevision", expectedStateRevision, "operationId", operationId)),
                 expectedStateRevision, (run, coord) -> {
@@ -599,6 +609,18 @@ public class RunCoordinationService {
                         throw invalid("아직 1차 분석 결과가 없습니다.");
                     }
                     ObjectNode coordState = (ObjectNode) parse(coord.getCoordinationState());
+                    ObjectNode judgments = coordState.putObject("pm_judgments");
+                    if (!pmJudgments.isEmpty() && changeRequestFacade != null) {
+                        CurrentReviewItems current = changeRequestFacade.getCurrentReviewItems(run.getChangeRequestId());
+                        Map<String, String> runToReview = runItemToReviewItemIds(run,
+                                current == null ? null : current.reviewVersionId());
+                        runToReview.forEach((runItemId, requestItemId) -> {
+                            String label = pmJudgments.get(UUID.fromString(requestItemId));
+                            if (label != null) {
+                                judgments.put(runItemId, label);
+                            }
+                        });
+                    }
                     run.markAgentStale(AgentType.AGENT3);
                     run.setRunStatus(RunStatus.RUNNING);
                     run.clearPendingReview(now);
@@ -941,19 +963,36 @@ public class RunCoordinationService {
      * (저장 순서는 조회 순서와 다를 수 있어 순서로 맞추지 않는다). 짝이 없는 ID는 그대로 둔다.
      */
     JsonNode withReviewItemIds(AnalysisRun run, UUID reviewVersionId, JsonNode agent3Output) {
-        String a1ResultId = run.agent(AgentType.AGENT1).getCurrentResultId();
-        if (a1ResultId == null || agent3Output == null) {
+        if (agent3Output == null) {
             return agent3Output;
+        }
+        Map<String, String> ids = runItemToReviewItemIds(run, reviewVersionId);
+        if (ids.isEmpty()) {
+            return agent3Output;
+        }
+        JsonNode copy = agent3Output.deepCopy();
+        replaceItemIds(copy, ids);
+        return copy;
+    }
+
+    /**
+     * 총괄 항목 ID → 검토 버전 요청 항목 ID. 총괄 Agent 1 항목은 검토 버전에 등록되므로 항목 유형·내용이 같은 요청 항목과
+     * 짝짓는다(저장 순서는 조회 순서와 다를 수 있어 순서로 맞추지 않는다). 짝이 없으면 빠진다.
+     */
+    Map<String, String> runItemToReviewItemIds(AnalysisRun run, UUID reviewVersionId) {
+        String a1ResultId = run.agent(AgentType.AGENT1).getCurrentResultId();
+        if (a1ResultId == null || reviewVersionId == null) {
+            return Map.of();
         }
         Agent1Response a1;
         try {
             a1 = objectMapper.treeToValue(parse(results.findByRunIdAndResultId(run.getRunId(), a1ResultId)
                     .map(RunResult::getResultPayload).orElse("{}")), Agent1Response.class);
         } catch (JsonProcessingException | IllegalArgumentException e) {
-            return agent3Output;
+            return Map.of();
         }
         if (a1.items() == null || a1.items().isEmpty()) {
-            return agent3Output;
+            return Map.of();
         }
         List<com.weave.changerequest.dto.ReviewItemsResponse.Item> remaining =
                 new ArrayList<>(changeRequestFacade.getReviewItems(reviewVersionId).items());
@@ -973,12 +1012,7 @@ public class RunCoordinationService {
                 }
             }
         }
-        if (ids.isEmpty()) {
-            return agent3Output;
-        }
-        JsonNode copy = agent3Output.deepCopy();
-        replaceItemIds(copy, ids);
-        return copy;
+        return ids;
     }
 
     private static void replaceItemIds(JsonNode node, Map<String, String> ids) {

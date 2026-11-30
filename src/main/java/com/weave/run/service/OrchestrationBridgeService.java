@@ -66,6 +66,7 @@ public class OrchestrationBridgeService {
     private final ObjectMapper objectMapper;
     private final OrchestrationDispatcher orchestrationDispatcher;
     private final RunCoordinationService runCoordinationService;
+    private final com.weave.scope.facade.ScopeFacade scopeFacade;
 
     /**
      * 오케스트레이션 시작/실행 트리거
@@ -341,8 +342,24 @@ public class OrchestrationBridgeService {
         commonFacade.assertChangeRequestPermission(actor, projectId, ChangeRequestAction.ANALYZE);
         AnalysisRun run = analysisRunRepository.findById(runId)
                 .orElseThrow(() -> new BusinessException(GlobalErrorCode.NOT_FOUND, "분석 Run을 찾을 수 없습니다."));
-        var receipt = runCoordinationService.reanalyze(actor, runId, run.getStateRevision(), "reanalyze-" + UUID.randomUUID());
+        var receipt = runCoordinationService.reanalyze(actor, runId, run.getStateRevision(), "reanalyze-" + UUID.randomUUID(),
+                confirmedJudgments(changeRequestId));
         return buildOrchestrationView(runId, execute(actor, runId, (int) receipt.stateRevision()));
+    }
+
+    /** 현재 검토 버전에서 PM이 확정한 항목별 범위 판단 (요청 항목 ID → in_scope·out_of_scope·unclear) */
+    private Map<UUID, String> confirmedJudgments(UUID changeRequestId) {
+        var current = changeRequestFacade.getCurrentReviewItems(changeRequestId);
+        if (current == null || current.reviewVersionId() == null) {
+            return Map.of();
+        }
+        Map<UUID, String> judgments = new LinkedHashMap<>();
+        for (var judgment : scopeFacade.getConfirmedJudgments(current.reviewVersionId())) {
+            if (judgment.scopeStatus() != null && judgment.pmJudgmentId() != null) {
+                judgments.put(judgment.requestItemId(), judgment.scopeStatus().name().toLowerCase());
+            }
+        }
+        return judgments;
     }
 
     /**
