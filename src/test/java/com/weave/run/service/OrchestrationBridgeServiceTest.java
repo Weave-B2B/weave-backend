@@ -171,6 +171,8 @@ class OrchestrationBridgeServiceTest {
 
         ArgumentCaptor<CreateRunPayload> captor = ArgumentCaptor.forClass(CreateRunPayload.class);
         verify(aiOrchestrationClient).createRun(eq(actorId), captor.capture());
+        // AI 작업 화면에서 바로 시작해도 최종 승인에 필요한 검토 버전 v1을 먼저 보장한다
+        verify(changeRequestFacade).ensureCurrentReviewVersion(projectId, crId, actorId);
         assertThat(captor.getValue().rateCardId()).isEqualTo(rateCardId.toString());
         assertThat(captor.getValue().agent1Input().context().baselineId()).isEqualTo(baselineId.toString());
         assertThat(captor.getValue().agent1Input().context().baselineAsOf()).isEqualTo("2026-11-01");
