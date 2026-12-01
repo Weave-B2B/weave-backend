@@ -27,6 +27,7 @@ import com.weave.project.entity.enums.DocumentApprovalStatus;
 import com.weave.project.entity.enums.DocumentType;
 import com.weave.project.entity.enums.DocumentRoleDisplay;
 import com.weave.project.entity.enums.JudgmentRole;
+import com.weave.project.entity.enums.ProcessingStatus;
 import com.weave.project.exception.ProjectErrorCode;
 import com.weave.project.repository.BaselineDocumentRepository;
 import com.weave.project.repository.BaselineRepository;
@@ -89,6 +90,9 @@ public class BaselineService {
         Project project = request.confirms()
                 ? accessChecker.getProjectForBaselineChange(projectId, member, true)
                 : accessChecker.getProjectAsPmForUpdate(projectId, member);
+        Set<UUID> carried = findActive(project).map(current -> baselineDocumentRepository.findWithVersionByBaseline(current).stream()
+                .map(bd -> bd.getDocumentVersion().getDocumentVersionId()).collect(Collectors.toSet())).orElse(Set.of());
+        rejectFailedExtraction(project, request.resolvedDocuments(), carried);
         if (request.confirms()) {
             confirmBaselineVersions(project, request.resolvedDocuments());
         }
@@ -147,6 +151,7 @@ public class BaselineService {
                         documents.stream().anyMatch(d -> d.roleOrDefault() == JudgmentRole.BASELINE))
                 : accessChecker.getProjectAsPmForUpdate(projectId, member);
         Baseline current = getCurrentBaseline(project, baselineId);
+        rejectFailedExtraction(project, documents, Set.of());
         if (confirm) {
             confirmBaselineVersions(project, documents);
         }
@@ -316,6 +321,24 @@ public class BaselineService {
     }
 
     /** 프로젝트 안의 버전을 요청 순서대로. 같은 버전·같은 문서가 두 번 있으면 오류 */
+    /**
+     * 추출(색인)에 실패한 문서 버전은 새로 넣지 못한다 (#142). AI가 읽을 내용이 없어 근거로 쓰이지 않기 때문이다.
+     * 색인 대기·처리 중인 버전은 끝나면 쓰이므로 경고만 한다(processingWarnings).
+     * carried: 이미 현재 기준선에 있던 버전 — 새 기준선으로 옮길 때는 막지 않는다(빼기는 removeDocument).
+     */
+    private void rejectFailedExtraction(Project project, List<BaselineDocumentInput> inputs, Set<UUID> carried) {
+        List<BaselineDocumentInput> added = inputs.stream().filter(i -> !carried.contains(i.documentVersionId())).toList();
+        if (added.isEmpty()) {
+            return;
+        }
+        boolean failed = documentVersionRepository.findAllInProject(
+                        added.stream().map(BaselineDocumentInput::documentVersionId).toList(), project).stream()
+                .anyMatch(v -> v.getExtractionStatus() == ProcessingStatus.FAILED);
+        if (failed) {
+            throw new BusinessException(ProjectErrorCode.BASELINE_DOCUMENT_EXTRACTION_FAILED);
+        }
+    }
+
     private List<DocumentVersion> resolveVersions(Project project, List<BaselineDocumentInput> inputs) {
         List<UUID> versionIds = inputs.stream().map(BaselineDocumentInput::documentVersionId).toList();
         if (new HashSet<>(versionIds).size() != versionIds.size()) {
