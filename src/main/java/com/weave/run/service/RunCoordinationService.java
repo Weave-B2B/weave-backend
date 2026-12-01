@@ -1001,6 +1001,7 @@ public class RunCoordinationService {
                 ObjectNode row = rows.addObject();
                 row.put("task", line.task()); row.put("role", line.jobRoleCode()); row.put("md", line.estimatedMd()); row.put("billable", !Boolean.FALSE.equals(line.billable()));
                 row.put("assumption", line.assumptions() == null ? "" : line.assumptions());
+                if (line.roleRateId() != null) row.put("role_rate_id", line.roleRateId().toString());
                 if (line.effortRule() != null) row.set("effort_rule", objectMapper.valueToTree(line.effortRule()));
                 if (line.sharedWorkKey() != null) row.put("shared_work_key", line.sharedWorkKey());
                 var linked = row.putArray("item_ids"); line.itemIds().forEach(id -> linked.add(id.toString()));
