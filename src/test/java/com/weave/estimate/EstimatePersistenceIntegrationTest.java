@@ -25,6 +25,7 @@ import com.weave.project.dto.JobRoleResponse;
 import com.weave.project.dto.RateCardResponse;
 import com.weave.project.dto.RateCardResponse.RoleRateResponse;
 import com.weave.project.entity.enums.JobRoleCode;
+import com.weave.project.dto.RateGrade;
 import com.weave.project.facade.ProjectFacade;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
@@ -122,6 +123,47 @@ class EstimatePersistenceIntegrationTest {
         given(projectFacade.getJobRolesByProject(projectId)).willReturn(List.of(
                 new JobRoleResponse(jobRoleBeId, JobRoleCode.BE, "백엔드 개발자")
         ));
+    }
+
+    @Test
+    void preservesSelectedGradeOnMdEditAndPersistsAnExplicitGradeChange() {
+        UUID seniorId = UUID.randomUUID();
+        UUID requestId = UUID.randomUUID();
+        RateCardResponse graded = new RateCardResponse(rateCard.rateCardVersionId(), 2, rateCard.rateEffectiveDate(),
+                BigDecimal.valueOf(8), "KRW", List.of(
+                new RoleRateResponse(roleRateBeId, jobRoleBeId, JobRoleCode.BE, "백엔드", BigDecimal.valueOf(400000),
+                        BigDecimal.valueOf(600000), RateGrade.JUNIOR),
+                new RoleRateResponse(seniorId, jobRoleBeId, JobRoleCode.BE, "백엔드", BigDecimal.valueOf(600000),
+                        BigDecimal.valueOf(950000), RateGrade.SENIOR)), OffsetDateTime.now(), actorId);
+        given(projectFacade.findCurrentRateCard(projectId)).willReturn(Optional.of(graded));
+        given(projectFacade.findRateCardByRoleRateId(roleRateBeId)).willReturn(Optional.of(graded));
+        given(changeRequestFacade.getReviewItems(reviewVersionId)).willReturn(new ReviewItemsResponse(
+                reviewVersionId, requestId, projectId, UUID.randomUUID(), List.of(),
+                List.of(new ReviewItemsResponse.Item(requestItemId, UUID.randomUUID(), "작업", "CHANGE", null, null, null, "CUSTOMER"))));
+        given(changeRequestFacade.getRequestItemContext(requestItemId)).willReturn(new RequestItemContext(
+                requestItemId, requestId, projectId, reviewVersionId, UUID.randomUUID(), null, UUID.randomUUID(), null));
+
+        ObjectNode output = mapper.createObjectNode();
+        ObjectNode estimate = output.putArray("estimates").addObject().put("status", "draft");
+        ObjectNode rawLine = estimate.putArray("lines").addObject().put("task", "작업").put("role", "BE")
+                .put("md", 1).put("grade", "JUNIOR").put("role_rate_id", roleRateBeId.toString());
+        rawLine.putArray("item_ids").add(requestItemId.toString());
+        var synced = estimateService.syncEstimateLinesFromAgent3(reviewVersionId, output, actorId).getFirst();
+        assertThat(synced.roleRateId()).isEqualTo(roleRateBeId);
+
+        UUID lineId = synced.estimateLineId();
+        var mdEdit = estimateService.updateEstimateLine(lineId, new EstimateLineUpdateRequest(
+                "작업", jobRoleBeId, null, new BigDecimal("1.5"), "", "공수 수정"), actorId);
+        assertThat(mdEdit.roleRateId()).isEqualTo(roleRateBeId);
+        assertThat(mdEdit.sellingRateSnapshot()).isEqualByComparingTo("600000");
+
+        var gradeEdit = estimateService.updateEstimateLine(lineId, new EstimateLineUpdateRequest(
+                "작업", jobRoleBeId, seniorId, new BigDecimal("1.5"), "", "등급 수정"), actorId);
+        assertThat(gradeEdit.roleRateId()).isEqualTo(seniorId);
+        assertThat(gradeEdit.sellingRateSnapshot()).isEqualByComparingTo("950000");
+        estimateLineRepository.flush();
+        entityManager.clear();
+        assertThat(estimateLineRepository.findById(lineId).orElseThrow().getRoleRateId()).isEqualTo(seniorId);
     }
 
     @Test
