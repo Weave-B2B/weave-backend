@@ -8,6 +8,8 @@
 | `requester`, `channel`, `receivedAt` | 첫 원문(수집 순)의 요청자·채널·수신 시각 |
 | `summary` | 첫 원문의 Agent 1 요약, 분석 전 null |
 | `sources[]` | `{channel, receivedAt}` 수집 순 최대 3건 (수신함 카드 하단 행) |
+| `items[]` | `{requestItemId, content, pmStatus, aiLabel}` 현재 검토 버전 항목 내용과 판단 (수신함 카드 R-1~ 행), 검토 전이면 빈 목록 |
+| `scopeSummary.items[]` | `{requestItemId, pmStatus, aiLabel}` 검토 버전 항목 순서. 최근 담당자 판단(`IN_SCOPE`·`OUT_OF_SCOPE`·`UNCLEAR`)과 최근 완료 AI 라벨, 없으면 null (수신함 카드 R-1~ 행) |
 
 출처는 `RequestSourceRepository.findListSources`로 한 번에 읽는다 (요청별 상세 호출 불필요).
 
