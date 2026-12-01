@@ -67,6 +67,7 @@ public enum ProjectErrorCode implements ErrorCode {
     DOCUMENT_REVIEW_FINDING_NOT_FOUND(HttpStatus.BAD_REQUEST, "PROJECT_DOCUMENT_REVIEW_FINDING_NOT_FOUND", "문제 후보를 찾을 수 없습니다.", false),
 
     // 색인
+    PROCESSING_NOT_STOPPABLE(HttpStatus.BAD_REQUEST, "PROJECT_PROCESSING_NOT_STOPPABLE", "추출 대기 중인 문서만 중단할 수 있습니다.", false),
     PROCESSING_NOT_RETRYABLE(HttpStatus.BAD_REQUEST, "PROJECT_PROCESSING_NOT_RETRYABLE", "재시도할 수 없는 색인 상태입니다.", false),
     INGEST_MANIFEST_INVALID(HttpStatus.BAD_REQUEST, "PROJECT_INGEST_MANIFEST_INVALID", "색인 결과 파일(manifest)이 올바르지 않습니다.", false),
     INGEST_MANIFEST_UNAVAILABLE(HttpStatus.SERVICE_UNAVAILABLE, "PROJECT_INGEST_MANIFEST_UNAVAILABLE", "색인 결과 파일(manifest)을 읽지 못했습니다. 잠시 후 다시 보내 주세요.", true);
