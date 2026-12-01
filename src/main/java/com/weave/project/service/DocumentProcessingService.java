@@ -66,12 +66,12 @@ public class DocumentProcessingService {
         return failed.stream().map(DocumentVersion::getDocumentVersionId).toList();
     }
 
-    /** A-21 색인 재시도 (이 프로젝트의 PM) — FAILED이면서 retryable=true일 때만 */
+    /** A-21 색인 재시도 (이 프로젝트의 PM) — FAILED이면서 retryable=true, 또는 대기(PENDING)에 멈춘 경우 */
     @Transactional
     public ProcessingRetryResponse retry(UUID projectId, UUID documentId, UUID documentVersionId, CurrentMember member) {
         Project project = accessChecker.getProjectAsPm(projectId, member);
         DocumentVersion version = documentService.getVersionInProject(project, documentId, documentVersionId);
-        if (!version.isRetryable()) {
+        if (!version.canRequestReindex()) {
             throw new BusinessException(ProjectErrorCode.PROCESSING_NOT_RETRYABLE);
         }
         UUID requestId = version.requestProcessing();   // 이후 이전 요청 ID로 온 결과는 무시됨

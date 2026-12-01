@@ -140,6 +140,11 @@ public class DocumentVersion {
         return extractionStatus == ProcessingStatus.FAILED && Boolean.TRUE.equals(extractionRetryable);
     }
 
+    /** 다시 색인 요청 가능 — 재시도 가능한 실패, 또는 대기(PENDING)에 멈춘 버전 (이전 요청 결과는 requestId로 무시된다) */
+    public boolean canRequestReindex() {
+        return isRetryable() || extractionStatus == ProcessingStatus.PENDING;
+    }
+
     public void changeApprovalStatus(DocumentApprovalStatus approvalStatus) {
         this.documentApprovalStatus = approvalStatus;
     }
