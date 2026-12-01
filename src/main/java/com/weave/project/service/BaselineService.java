@@ -229,7 +229,7 @@ public class BaselineService {
         BaselineDetailResponse current = findActive(project).map(b -> toDetail(project, b)).orElse(null);
         Set<UUID> includedDocumentIds = current == null ? Set.of()
                 : current.documents().stream().map(BaselineDocumentResponse::documentId).collect(Collectors.toSet());
-        List<Document> excluded = documentRepository.findByProject(project).stream()
+        List<Document> excluded = documentRepository.findByProjectAndDeletedAtIsNull(project).stream()
                 .filter(d -> !includedDocumentIds.contains(d.getDocumentId()))
                 .sorted(DOCUMENT_ORDER)
                 .toList();
@@ -350,6 +350,9 @@ public class BaselineService {
             throw new BusinessException(ProjectErrorCode.DOCUMENT_VERSION_NOT_FOUND);
         }
         List<DocumentVersion> versions = versionIds.stream().map(found::get).toList();
+        if (versions.stream().anyMatch(v -> v.getDocument().isDeleted())) {
+            throw new BusinessException(ProjectErrorCode.DOCUMENT_NOT_FOUND);
+        }
         if (versions.stream().anyMatch(v -> v.getDocument().getDocumentType().isImpactOnly())) {
             throw new BusinessException(com.weave.global.exception.GlobalErrorCode.INVALID_INPUT,
                     "일정·공수 자료는 영향 산정 전용이며 계약 기준선에 포함할 수 없습니다.");
