@@ -66,17 +66,29 @@ public class DocumentProcessingService {
         return failed.stream().map(DocumentVersion::getDocumentVersionId).toList();
     }
 
-    /** A-21 색인 재시도 (이 프로젝트의 PM) — FAILED이면서 retryable=true, 또는 대기(PENDING)에 멈춘 경우 */
+    /** A-21 색인 재시도 (이 프로젝트의 PM) — FAILED이면서 retryable=true일 때만 */
     @Transactional
     public ProcessingRetryResponse retry(UUID projectId, UUID documentId, UUID documentVersionId, CurrentMember member) {
         Project project = accessChecker.getProjectAsPm(projectId, member);
         DocumentVersion version = documentService.getVersionInProject(project, documentId, documentVersionId);
-        if (!version.canRequestReindex()) {
+        if (!version.isRetryable()) {
             throw new BusinessException(ProjectErrorCode.PROCESSING_NOT_RETRYABLE);
         }
         UUID requestId = version.requestProcessing();   // 이후 이전 요청 ID로 온 결과는 무시됨
         ingestRequester.request(version);
         return new ProcessingRetryResponse(version.getDocumentVersionId(), version.getExtractionStatus(), requestId);
+    }
+
+    /** 색인 중단 (이 프로젝트의 PM) — 대기(PENDING)일 때만. 중단하면 다시 색인할 수 있는 실패(STOPPED)가 된다 */
+    @Transactional
+    public ProcessingStatusResponse stop(UUID projectId, UUID documentId, UUID documentVersionId, CurrentMember member) {
+        Project project = accessChecker.getProjectAsPm(projectId, member);
+        DocumentVersion version = documentService.getVersionInProject(project, documentId, documentVersionId);
+        if (!version.isProcessingPending()) {
+            throw new BusinessException(ProjectErrorCode.PROCESSING_NOT_STOPPABLE);
+        }
+        version.stopProcessing();
+        return ProcessingStatusResponse.from(version);
     }
 
     /**
