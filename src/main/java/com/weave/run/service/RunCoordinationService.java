@@ -609,6 +609,8 @@ public class RunCoordinationService {
                         throw invalid("아직 1차 분석 결과가 없습니다.");
                     }
                     ObjectNode coordState = (ObjectNode) parse(coord.getCoordinationState());
+                    // 재분석은 1차 초안이 있어야 가능하다. AI는 이 표시가 있으면 새 질문 없이 다시 산정만 한다
+                    coordState.put("draft_ready", true);
                     ObjectNode judgments = coordState.putObject("pm_judgments");
                     if (!pmJudgments.isEmpty() && changeRequestFacade != null) {
                         CurrentReviewItems current = changeRequestFacade.getCurrentReviewItems(run.getChangeRequestId());
