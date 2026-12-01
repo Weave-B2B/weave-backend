@@ -36,6 +36,7 @@ import com.weave.run.entity.RunStatus;
 import com.weave.run.exception.RunErrorCode;
 import com.weave.run.exception.RunStateException;
 import java.time.Clock;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
@@ -260,6 +261,32 @@ class RunCoordinationServicePersistenceTest {
         // 재분석 전까지 실행을 다시 돌리지 않는다: 실행 단계 계수와 에이전트 결과를 건드리지 않는다
         assertThat(view.coordination().path("segment_steps").asInt()).isEqualTo(2);
         assertThat(view.state().agents().values()).noneMatch(agent -> agent.stale());
+    }
+
+    @Test
+    @DisplayName("AI 재분석은 1차 초안이 있다는 표시(draft_ready)를 남겨 AI가 새 질문 없이 다시 산정만 하게 한다")
+    void reanalyze_marksDraftReady() {
+        long revision = 0L;
+        List<String> upstream = new ArrayList<>();
+        for (AgentType type : List.of(AgentType.AGENT1, AgentType.AGENT2, AgentType.AGENT3)) {
+            ExecutionReceiptView acq = coordinationService.acquireExecution(actor, runId,
+                    new AcquireExecutionRequest(type, revision, "op-acq-" + type, 600, false));
+            ObjectNode payload = mapper.createObjectNode();
+            payload.putObject("meta").put("result_id", "res-" + type);
+            revision = coordinationService.commitExecution(actor, runId,
+                    new FencedCommitRequest(type, acq.stateRevision(), "op-com-" + type, "res-" + type,
+                            acq.executionToken(), ResultExecutionStatus.COMPLETED, List.copyOf(upstream), payload,
+                            RunStatus.RUNNING))
+                    .stateRevision();
+            upstream.add("res-" + type);
+        }
+        assertThat(coordinationService.getCoordinatedRun(actor, runId).coordination().path("draft_ready").asBoolean(false))
+                .isFalse();
+
+        coordinationService.reanalyze(actor, runId, revision, "op-reanalyze");
+
+        JsonNode coord = coordinationService.getCoordinatedRun(actor, runId).coordination();
+        assertThat(coord.path("draft_ready").asBoolean(false)).isTrue();
     }
 
     @Test
