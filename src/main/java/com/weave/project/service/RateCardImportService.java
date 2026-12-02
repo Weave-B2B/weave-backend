@@ -205,9 +205,10 @@ public class RateCardImportService {
             importStatus = gradesBackfilled
                     ? RateCardImportHistory.STATUS_REGISTERED : RateCardImportHistory.STATUS_UNCHANGED;
         } else {
+            Map<JobRoleCode, JobRole> resolvedJobRoles = ensureCompanyJobRoles(member.companyId(), eval);
             List<RateCardCreateRequest.RoleRateRequest> roleRateRequests = eval.parse().roleRates().stream()
                     .map(r -> new RateCardCreateRequest.RoleRateRequest(
-                            eval.jobRolesByCode().get(r.jobRoleCode()).getJobRoleId(),
+                            resolvedJobRoles.get(r.jobRoleCode()).getJobRoleId(),
                             r.internalRate(),
                             r.sellingRate(), r.grade()))
                     .toList();
@@ -313,19 +314,34 @@ public class RateCardImportService {
                         "단가표 통화(" + parse.rateCurrency() + ")가 프로젝트 통화("
                                 + project.getProjectCurrency() + ")와 다릅니다."));
             }
-            for (ParsedRoleRate r : parse.roleRates()) {
-                if (!jobRolesByCode.containsKey(r.jobRoleCode())) {
-                    errors.add(new CellIssue("단가표!A" + r.rowNumber(), "COMPANY_JOB_ROLE_MISSING",
-                            "회사에 등록되지 않은 직군 코드입니다: " + r.jobRoleCode().name()
-                                    + " (먼저 회사 직무를 등록해 주세요.)"));
-                }
-            }
         }
 
         String normalizedHash = errors.isEmpty() && parse.status() == SheetStatus.READY
                 ? parse.normalizedInputHash()
                 : null;
         return new Evaluation(parse, List.copyOf(errors), jobRolesByCode, normalizedHash);
+    }
+
+    /**
+     * 확정 등록 시 회사에 아직 없는 직군 코드는 엑셀의 직군 코드·이름으로 자동 생성한다.
+     * 같은 직군 코드가 여러 등급 행으로 반복될 수 있으므로 생성 즉시 맵에 반영해 중복 저장을 막는다.
+     */
+    private Map<JobRoleCode, JobRole> ensureCompanyJobRoles(UUID companyId, Evaluation eval) {
+        Map<JobRoleCode, JobRole> resolved = new EnumMap<>(JobRoleCode.class);
+        resolved.putAll(eval.jobRolesByCode());
+        for (ParsedRoleRate r : eval.parse().roleRates()) {
+            if (resolved.containsKey(r.jobRoleCode())) {
+                continue;
+            }
+            String rawName = r.displayName() == null ? "" : r.displayName().trim();
+            String roleName = rawName.isEmpty() ? r.jobRoleCode().name() : rawName;
+            if (roleName.length() > 100) {
+                roleName = roleName.substring(0, 100);
+            }
+            JobRole created = jobRoleRepository.save(JobRole.create(companyId, r.jobRoleCode(), roleName));
+            resolved.put(r.jobRoleCode(), created);
+        }
+        return resolved;
     }
 
     private Optional<RateCardVersion> findCurrent(Project project) {
