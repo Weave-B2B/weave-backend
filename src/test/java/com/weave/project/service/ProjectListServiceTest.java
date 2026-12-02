@@ -45,6 +45,7 @@ import static org.mockito.Mockito.when;
 
 class ProjectListServiceTest {
 
+    private final com.weave.project.repository.BaselineRepository baselines = mock(com.weave.project.repository.BaselineRepository.class);
     private final ProjectRepository projectRepository = mock(ProjectRepository.class);
     private final CommonFacade commonFacade = mock(CommonFacade.class);
     private final ChangeRequestFacade changeRequestFacade = mock(ChangeRequestFacade.class);
@@ -61,7 +62,7 @@ class ProjectListServiceTest {
     @BeforeEach
     void setUp() {
         when(provider.getObject()).thenReturn(commonFacade);
-        service = new ProjectListService(projectRepository, provider, changeRequestFacade, billingFacade);
+        service = new ProjectListService(projectRepository, provider, changeRequestFacade, billingFacade, baselines);
         mono = project("모노마켓 커머스 구축", "모노마켓", LocalDate.of(2026, 9, 1), LocalDate.of(2026, 11, 27),
                 ProjectStatus.IN_PROGRESS);
         mono.changeDisplayInfo(new BigDecimal("120000000"), "SI 업체");
@@ -89,6 +90,8 @@ class ProjectListServiceTest {
         ProjectListResponse.Item first = response.content().get(0);
         assertEquals("이석현", first.pmName());
         assertEquals(5, first.changeRequestCount());
+        assertEquals(2, first.openChangeRequestCount());
+        assertEquals(ContractType.FIXED_PRICE, first.contractType());
         assertEquals(ProjectRole.PM, first.myProjectRole());
         ProjectListResponse.Item second = response.content().get(1);
         assertEquals("박PM", second.pmName());
@@ -172,5 +175,16 @@ class ProjectListServiceTest {
         ReflectionTestUtils.setField(project, "projectId", UUID.randomUUID());
         project.changeStatus(status);
         return project;
+    }
+    @Test
+    void 현재_기준선은_목록_전체에_한번만_조회한다() {
+        var baseline=mock(com.weave.project.entity.Baseline.class);
+        when(baseline.getProject()).thenReturn(mono);when(baseline.getBaselineVersionNo()).thenReturn(2);
+        when(baseline.getBaselineId()).thenReturn(UUID.randomUUID());
+        when(baselines.findActiveForProjects(anyCollection(),any())).thenReturn(List.of(baseline));
+        var response=service.list(me,new ProjectListQuery(null,null,null,null,null),0,20);
+        assertEquals(2,response.content().get(0).currentBaseline().baselineVersionNo());
+        assertNull(response.content().get(1).currentBaseline());
+        verify(baselines,times(1)).findActiveForProjects(anyCollection(),any());
     }
 }

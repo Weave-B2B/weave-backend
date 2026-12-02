@@ -61,6 +61,7 @@ public class ProjectService {
                 request.projectCurrency() != null ? request.projectCurrency() : ProjectCreateRequest.DEFAULT_CURRENCY,
                 member.companyMemberId());
         project.changeDisplayInfo(request.contractAmount(), blankToNull(request.companyRoleName()));
+        project.changeProjectDescription(blankToNull(request.projectDescription()));
         project = projectRepository.save(project);
         UUID projectManagerId = request.pmCompanyMemberId() == null
                 ? member.companyMemberId()
@@ -159,6 +160,7 @@ public class ProjectService {
         snapshot.put("projectCurrency", project.getProjectCurrency());
         snapshot.put("contractAmount", project.getContractAmount());
         snapshot.put("companyRoleName", project.getCompanyRoleName());
+        snapshot.put("projectDescription", project.getProjectDescription());
         return snapshot;
     }
 }

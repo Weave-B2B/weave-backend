@@ -305,6 +305,17 @@ class AgreementServiceTest {
         verify(agreements, never()).save(any());
     }
 
+    @Test
+    void 조회에는_변경_권한을_요구하지_않는다() {
+        when(proposals.findById(proposalId)).thenReturn(Optional.of(proposal()));
+        doThrow(new BusinessException(GlobalErrorCode.FORBIDDEN)).when(common).assertProjectWriteAccess(actorId, projectId);
+        doThrow(new BusinessException(GlobalErrorCode.FORBIDDEN)).when(common).assertProjectNotReadOnly(actorId, projectId);
+        assertNotNull(service.getProposal(proposalId, actorId));
+        verify(common).assertProjectAccess(actorId, projectId);
+        verify(common, never()).assertProjectWriteAccess(any(), any());
+        verify(common, never()).assertProjectNotReadOnly(any(), any());
+    }
+
     private ProposalVersion proposal() {
         ProposalVersion proposal = ProposalVersion.create(reviewId, 1, "협의안", new BigDecimal("100.00"),
                 "KRW", "a".repeat(64), actorId, OffsetDateTime.now());

@@ -46,6 +46,38 @@ public class CommonFacade {
                 projectId, companyMemberId)) throw new BusinessException(GlobalErrorCode.FORBIDDEN);
     }
 
+    /** Explicit VIEWER membership restricts this project only, independently of email verification. */
+    @Transactional(readOnly = true)
+    public void assertProjectNotReadOnly(UUID companyMemberId, UUID projectId) {
+        require(projectId, "projectId");
+        requireActiveMember(companyMemberId);
+        boolean viewer = projectMemberRepository.findByProjectIdAndCompanyMember_CompanyMemberIdAndRemovedAtIsNull(projectId, companyMemberId)
+                .map(ProjectMember::getProjectRole).map(role -> "VIEWER".equalsIgnoreCase(role)).orElse(false);
+        if (viewer) throw new BusinessException(com.weave.common.exception.ProjectPermissionErrorCode.PROJECT_READ_ONLY);
+        // No assignment does not grant access: keep each caller's existing company/project authorization.
+    }
+
+    @Transactional(readOnly = true)
+    public void assertProjectWriteAccess(UUID companyMemberId, UUID projectId) {
+        assertProjectAccess(companyMemberId, projectId);
+        assertProjectNotReadOnly(companyMemberId, projectId);
+    }
+
+    @Transactional(readOnly = true)
+    public com.weave.common.dto.ProjectAccessView getProjectAccess(UUID companyMemberId, UUID projectId) {
+        CompanyMember member = requireActiveMember(companyMemberId);
+        var project = projectFacade.findMembershipContext(projectId)
+                .filter(value -> value.companyId().equals(member.getCompany().getCompanyId()))
+                .orElseThrow(() -> new BusinessException(GlobalErrorCode.NOT_FOUND));
+        var assignment = projectMemberRepository.findByProjectIdAndCompanyMember_CompanyMemberIdAndRemovedAtIsNull(projectId, companyMemberId);
+        String role = assignment.map(ProjectMember::getProjectRole).orElseGet(() -> {
+            if (!RolePermissionService.canManageCompanyMembers(member.getMemberRole()))
+                throw new BusinessException(GlobalErrorCode.FORBIDDEN);
+            return "COMPANY_ADMIN";
+        });
+        return new com.weave.common.dto.ProjectAccessView(project.projectId(), role, "VIEWER".equalsIgnoreCase(role));
+    }
+
     /**
      * G 자체 API(G-17 등)용: active 회사 구성원 + 회사 관리 역할 또는 현재 프로젝트 배정이 있어야 한다.
      * 프로젝트 배정만 보고 회사가 다른 구성원을 허용하지 않는다. 권한이 없으면 대상 존재를 숨기기 위해 404로 응답한다.
@@ -70,7 +102,7 @@ public class CommonFacade {
     @Transactional(readOnly = true)
     public void assertCanApprove(UUID companyMemberId, UUID projectId) {
         CompanyMember member = requireActiveMember(companyMemberId);
-        assertProjectAccess(companyMemberId, projectId);
+        assertProjectWriteAccess(companyMemberId, projectId);
         if (!Boolean.TRUE.equals(member.getCanApprove())) throw new BusinessException(GlobalErrorCode.FORBIDDEN, "승인 권한이 없습니다.");
     }
 
@@ -156,6 +188,7 @@ public class CommonFacade {
     public void assertChangeRequestPermission(UUID companyMemberId, UUID projectId, ChangeRequestAction action) {
         if (action == null) throw new BusinessException(GlobalErrorCode.INVALID_INPUT, "action은 필수입니다.");
         assertProjectAccess(companyMemberId, projectId);
+        if (action != ChangeRequestAction.READ) assertProjectNotReadOnly(companyMemberId, projectId);
         if (action != ChangeRequestAction.READ && action != ChangeRequestAction.CREATE) assertProjectManager(companyMemberId, projectId);
     }
 
@@ -179,7 +212,7 @@ public class CommonFacade {
     }
 
     private void assertProjectManager(UUID companyMemberId, UUID projectId) {
-        CompanyMember member = requireActiveMember(companyMemberId); assertProjectAccess(companyMemberId, projectId);
+        CompanyMember member = requireActiveMember(companyMemberId); assertProjectWriteAccess(companyMemberId, projectId);
         boolean companyAdmin = "ADMIN".equalsIgnoreCase(member.getMemberRole()) || "OWNER".equalsIgnoreCase(member.getMemberRole());
         boolean pm = getProjectRole(projectId, companyMemberId).filter(role -> role == ProjectRole.PM).isPresent();
         if (!companyAdmin && !pm) throw new BusinessException(GlobalErrorCode.FORBIDDEN);

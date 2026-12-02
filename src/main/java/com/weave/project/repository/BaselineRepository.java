@@ -31,4 +31,8 @@ public interface BaselineRepository extends JpaRepository<Baseline, UUID> {
 
     /** ProjectFacade: 기준선이 그 프로젝트 소속인지 확인 */
     boolean existsByBaselineIdAndProjectProjectId(UUID baselineId, UUID projectId);
+    /** List screen metadata: one query for all visible project rows. */
+    @Query("select b from Baseline b join fetch b.project where b.project.projectId in :projectIds and b.baselineStatus = :status")
+    java.util.List<Baseline> findActiveForProjects(@Param("projectIds") java.util.Collection<UUID> projectIds,
+                                                   @Param("status") BaselineStatus status);
 }

@@ -52,6 +52,7 @@ public class ProjectListService {
     private final ObjectProvider<CommonFacade> commonFacadeProvider;
     private final ChangeRequestFacade changeRequestFacade;
     private final BillingFacade billingFacade;
+    private final com.weave.project.repository.BaselineRepository baselineRepository;
 
     /** A-02 프로젝트 목록 (회사 구성원) — 최근 등록순 */
     public ProjectListResponse list(CurrentMember member, ProjectListQuery query, int page, int size) {
@@ -187,6 +188,9 @@ public class ProjectListService {
         List<UUID> ids = projects.stream().map(Project::getProjectId).toList();
         Map<UUID, ChangeRequestCount> counts = countChangeRequests(projects);
         Map<UUID, List<MemberSummary>> managers = commonFacade().getProjectManagers(ids);
+        Map<UUID, com.weave.project.entity.Baseline> baselines = baselineRepository.findActiveForProjects(ids, com.weave.project.entity.enums.BaselineStatus.ACTIVE).stream()
+                .collect(Collectors.toMap(b -> b.getProject().getProjectId(), b -> b,
+                        (a,b) -> a.getBaselineVersionNo() >= b.getBaselineVersionNo() ? a : b));
         return projects.stream().map(p -> {
             List<MemberSummary> pms = managers.getOrDefault(p.getProjectId(), List.of());
             String pmName = pms.stream().map(MemberSummary::memberName).filter(ProjectListService::hasText)
@@ -197,10 +201,13 @@ public class ProjectListService {
             ChangeRequestCount count = counts.getOrDefault(p.getProjectId(), new ChangeRequestCount(0, 0));
             // TODO(B 연결): 확인 필요 수 — B 요약 메서드에 상태별 건수가 생기면 연결
             // TODO(D·E 연결): 지연 예상 일수·누적 변경 영향
+            var baseline = baselines.get(p.getProjectId());
             return new ProjectListResponse.Item(p.getProjectId(), p.getProjectName(), p.getCustomerName(),
                     p.getCompanyRoleName(), pmName.isEmpty() ? null : pmName, p.getContractAmount(),
                     p.getProjectCurrency(), p.getStartDate(), p.getEndDate(), null, count.totalCount(), null,
-                    ProjectDetailResponse.CumulativeImpact.notConnected(), p.getProjectStatus(), myRole);
+                    ProjectDetailResponse.CumulativeImpact.notConnected(), p.getProjectStatus(), myRole,
+                    p.getContractType(), count.openCount(), baseline == null ? null : new ProjectDetailResponse.CurrentBaseline(
+                            baseline.getBaselineId(), baseline.getBaselineVersionNo(), baseline.getBaselineEffectiveDate()));
         }).toList();
     }
 

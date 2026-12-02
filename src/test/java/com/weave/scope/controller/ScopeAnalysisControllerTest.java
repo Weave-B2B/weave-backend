@@ -1,5 +1,7 @@
 package com.weave.scope.controller;
 
+import com.weave.common.facade.CommonFacade;
+
 import com.weave.global.auth.CompanyRole;
 import com.weave.global.auth.CurrentMember;
 import com.weave.global.auth.CurrentMemberProvider;
@@ -35,6 +37,9 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 
 @WebMvcTest(ScopeAnalysisController.class)
 class ScopeAnalysisControllerTest {
+
+    @org.springframework.test.context.bean.override.mockito.MockitoBean
+    private CommonFacade commonFacade;
 
     private static final UUID PROJECT_ID = UUID.randomUUID();
     private static final UUID CHANGE_REQUEST_ID = UUID.randomUUID();
