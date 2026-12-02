@@ -76,6 +76,14 @@ public class ProjectFacade {
     private final RateCardVersionRepository rateCardVersionRepository;
     private final RoleRateRepository roleRateRepository;
 
+    public String getBaselineContractReferences(UUID projectId, UUID baselineId, com.weave.global.auth.CurrentMember member) {
+        return baselineService.get(projectId, baselineId, member).documents().stream()
+                .filter(doc -> doc.documentType() == com.weave.project.entity.enums.DocumentType.CONTRACT
+                        && doc.judgmentRole() == com.weave.project.entity.enums.JudgmentRole.BASELINE)
+                .map(doc -> doc.documentTitle() + " (" + doc.documentCode() + " v" + doc.documentVersionNo() + ")")
+                .collect(Collectors.joining("\n"));
+    }
+
     public Optional<ImpactWorkbookReference> findCurrentImpactWorkbook(UUID projectId) {
         var current = documentVersionRepository.findImpactWorkbooks(projectId,
                 com.weave.project.entity.enums.DocumentType.IMPACT_WORKBOOK,
