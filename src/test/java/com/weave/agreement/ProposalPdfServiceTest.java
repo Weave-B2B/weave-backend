@@ -15,7 +15,6 @@ import com.weave.agreement.service.ProposalPdfService.DocumentKind;
 import com.weave.changerequest.dto.ChangeRequestDetailResponse;
 import com.weave.changerequest.dto.ReviewContext;
 import com.weave.changerequest.facade.ChangeRequestFacade;
-import com.weave.changerequest.service.ChangeRequestQueryService;
 import com.weave.estimate.dto.EstimateDtos.EstimateLineResponse;
 import com.weave.estimate.dto.EstimateDtos.EstimateSummaryResponse;
 import com.weave.estimate.dto.EstimateDtos.InternalApprovalResponse;
@@ -25,7 +24,6 @@ import com.weave.global.auth.CurrentMember;
 import com.weave.global.exception.BusinessException;
 import com.weave.project.dto.ProjectLabel;
 import com.weave.project.facade.ProjectFacade;
-import com.weave.project.service.BaselineService;
 import java.math.BigDecimal;
 import java.time.LocalDate;
 import java.time.OffsetDateTime;
@@ -43,12 +41,10 @@ class ProposalPdfServiceTest {
     private final OffsetDateTime date = OffsetDateTime.parse("2026-12-01T10:00:00+09:00");
     private final AgreementService agreements = mock(AgreementService.class);
     private final ChangeRequestFacade requests = mock(ChangeRequestFacade.class);
-    private final ChangeRequestQueryService requestQuery = mock(ChangeRequestQueryService.class);
     private final EstimateFacade estimates = mock(EstimateFacade.class);
     private final ProjectFacade projects = mock(ProjectFacade.class);
-    private final BaselineService baselines = mock(BaselineService.class);
     private final ProposalPdfRenderer renderer = mock(ProposalPdfRenderer.class);
-    private final ProposalPdfService service = new ProposalPdfService(agreements, requests, requestQuery, estimates, projects, baselines, renderer);
+    private final ProposalPdfService service = new ProposalPdfService(agreements, requests, estimates, projects, renderer);
 
     @BeforeEach
     void savedProposalAndEstimate() {
@@ -83,7 +79,7 @@ class ProposalPdfServiceTest {
         when(estimates.isCalculationCurrent(reviewId, pricing)).thenReturn(true);
         var request = mock(ChangeRequestDetailResponse.class);
         when(request.crNumber()).thenReturn("CR-42");
-        when(requestQuery.getDetail(projectId, requestId, actor)).thenReturn(request);
+        when(requests.getDetailForMember(projectId, requestId, actor)).thenReturn(request);
         when(projects.getProjectLabels(List.of(projectId))).thenReturn(Map.of(projectId, new ProjectLabel(projectId, "TripBranch", "고객사")));
     }
 

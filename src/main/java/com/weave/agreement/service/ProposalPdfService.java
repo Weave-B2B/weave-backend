@@ -2,21 +2,16 @@ package com.weave.agreement.service;
 
 import com.weave.agreement.exception.AgreementErrorCode;
 import com.weave.changerequest.facade.ChangeRequestFacade;
-import com.weave.changerequest.service.ChangeRequestQueryService;
 import com.weave.estimate.facade.EstimateFacade;
 import com.weave.global.auth.CurrentMember;
 import com.weave.global.exception.BusinessException;
-import com.weave.project.entity.enums.DocumentType;
-import com.weave.project.entity.enums.JudgmentRole;
 import com.weave.project.facade.ProjectFacade;
-import com.weave.project.service.BaselineService;
 import java.math.BigDecimal;
 import java.time.ZoneId;
 import java.text.NumberFormat;
 import java.util.Locale;
 import java.util.Objects;
 import java.util.UUID;
-import java.util.stream.Collectors;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Isolation;
@@ -28,10 +23,8 @@ public class ProposalPdfService {
     private static final ZoneId KST = ZoneId.of("Asia/Seoul");
     private final AgreementService agreements;
     private final ChangeRequestFacade requests;
-    private final ChangeRequestQueryService requestQuery;
     private final EstimateFacade estimates;
     private final ProjectFacade projects;
-    private final BaselineService baselines;
     private final ProposalPdfRenderer renderer;
 
     public enum DocumentKind { QUOTATION, AGREEMENT_DRAFT }
@@ -70,7 +63,7 @@ public class ProposalPdfService {
             }
         }
 
-        var request = requestQuery.getDetail(review.projectId(), review.changeRequestId(), actor);
+        var request = requests.getDetailForMember(review.projectId(), review.changeRequestId(), actor);
         var project = projects.getProjectLabels(java.util.List.of(review.projectId())).get(review.projectId());
         String requestNumber = present(request.crNumber(), review.changeRequestId().toString());
         String suffix = requestNumber + "-r" + review.reviewVersionNo() + "-v" + proposal.versionNo();
@@ -88,11 +81,8 @@ public class ProposalPdfService {
                 ? estimate.pricing().get("hours_per_md").decimalValue()
                 : estimate.pricing().path("hours_per_md").asText().matches("[0-9]+(\\.[0-9]+)?")
                     ? new BigDecimal(estimate.pricing().get("hours_per_md").asText()) : null;
-        String contract = review.baselineId() == null ? "" : baselines.get(review.projectId(), review.baselineId(), member)
-                .documents().stream()
-                .filter(doc -> doc.documentType() == DocumentType.CONTRACT && doc.judgmentRole() == JudgmentRole.BASELINE)
-                .map(doc -> doc.documentTitle() + " (" + doc.documentCode() + " v" + doc.documentVersionNo() + ")")
-                .collect(Collectors.joining("\n"));
+        String contract = review.baselineId() == null ? ""
+                : projects.getBaselineContractReferences(review.projectId(), review.baselineId(), member);
         var data = new ProposalPdfRenderer.Document(
                 agreement, internallyApproved, heading, documentNumber, requestNumber,
                 project.projectName(), present(project.customerName(), "확인 필요"),
