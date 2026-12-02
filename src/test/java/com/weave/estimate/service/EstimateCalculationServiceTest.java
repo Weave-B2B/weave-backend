@@ -15,6 +15,7 @@ import com.weave.global.exception.BusinessException;
 import com.weave.project.dto.RateCardResponse;
 import com.weave.project.dto.RateCardResponse.RoleRateResponse;
 import com.weave.project.entity.enums.JobRoleCode;
+import com.weave.project.dto.RateGrade;
 import com.weave.project.facade.ProjectFacade;
 import java.math.BigDecimal;
 import java.time.Clock;
@@ -79,6 +80,40 @@ class EstimateCalculationServiceTest {
     }
 
     @Test
+    void calculatesAndRestoresExactRateIdsForTwoGradesOfTheSameRole() {
+        UUID jobRoleId = UUID.randomUUID();
+        UUID junior = UUID.randomUUID();
+        UUID senior = UUID.randomUUID();
+        RateCardResponse graded = new RateCardResponse(rateCardId, 2, null, new BigDecimal("8"), "KRW", List.of(
+                new RoleRateResponse(junior, jobRoleId, JobRoleCode.BE, "BE",
+                        new BigDecimal("300000"), new BigDecimal("450000"), RateGrade.JUNIOR),
+                new RoleRateResponse(senior, jobRoleId, JobRoleCode.BE, "BE",
+                        new BigDecimal("600000"), new BigDecimal("900000"), RateGrade.SENIOR)),
+                OffsetDateTime.now(), UUID.randomUUID());
+        when(projectFacade.findRateCardById(projectId, rateCardId)).thenReturn(Optional.of(graded));
+        var service = service("CONFIRMED", false);
+        var result = service.calculate(new CalculationRequest(rateCardId.toString(), projectId.toString(), List.of(
+                new LineInput("junior", "BE", new BigDecimal("1.5"), null, null, true, junior.toString()),
+                new LineInput("senior", "BE", new BigDecimal("2"), null, null, true, senior.toString())), null, null));
+
+        assertThat(result.pricing().lines()).extracting(line -> line.amount()).containsExactly(675_000L, 1_800_000L);
+        assertThat(result.pricing().mdByRole()).containsEntry("BE", "3.5");
+        var mapper = new com.fasterxml.jackson.databind.ObjectMapper();
+        var pricing = (com.fasterxml.jackson.databind.node.ObjectNode) mapper.valueToTree(result.pricing());
+        result.snapshot().forEach((key, value) -> pricing.set(key, mapper.valueToTree(value)));
+        assertThat(pricing.at("/inputs/request/lines/1/role_rate_id").asText()).isEqualTo(senior.toString());
+        assertThat(service.restore(pricing, projectId).pricing().laborPrice()).isEqualTo(2_475_000L);
+
+        for (var invalid : List.of(
+                new LineInput("ambiguous", "BE", BigDecimal.ONE, null, null),
+                new LineInput("wrong-role", "FE", BigDecimal.ONE, null, null, true, senior.toString()),
+                new LineInput("unknown", "BE", BigDecimal.ONE, null, null, true, UUID.randomUUID().toString()))) {
+            assertThatThrownBy(() -> service.calculate(new CalculationRequest(rateCardId.toString(), projectId.toString(),
+                    List.of(invalid), null, null))).isInstanceOf(BusinessException.class);
+        }
+    }
+
+    @Test
     @DisplayName("단가표에 없는 직군은 임의 단가를 쓰지 않고 NEEDS_INPUT")
     void missingRateNeedsInput() {
         when(projectFacade.findRateCardById(projectId, rateCardId)).thenReturn(Optional.of(card()));
@@ -112,7 +147,7 @@ class EstimateCalculationServiceTest {
         when(projectFacade.findRateCardById(projectId, rateCardId)).thenReturn(Optional.of(card()));
         assertThatThrownBy(() -> service("CONFIRMED", false).calculate(new CalculationRequest(
                 rateCardId.toString(), projectId.toString(),
-                List.of(new LineInput("L1", "FE", new BigDecimal("0.25"), null, null)), null, null)))
+                List.of(new LineInput("L1", "FE", new BigDecimal("0.3"), null, null)), null, null)))
                 .isInstanceOf(BusinessException.class);
         assertThatThrownBy(() -> service("CONFIRMED", false).calculate(new CalculationRequest(
                 "not-a-uuid", projectId.toString(), List.of(), null, null)))

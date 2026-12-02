@@ -51,10 +51,23 @@ public enum ProjectErrorCode implements ErrorCode {
     BASELINE_NOT_CURRENT(HttpStatus.BAD_REQUEST, "PROJECT_BASELINE_NOT_CURRENT", "현재 기준선만 바꿀 수 있습니다.", false),
     BASELINE_EMPTY(HttpStatus.BAD_REQUEST, "PROJECT_BASELINE_EMPTY", "기준선에 넣을 문서를 하나 이상 골라 주세요.", false),
     BASELINE_DOCUMENT_NOT_FOUND(HttpStatus.BAD_REQUEST, "PROJECT_BASELINE_DOCUMENT_NOT_FOUND", "기준선에 들어 있지 않은 문서입니다.", false),
+    DOCUMENT_IN_CURRENT_BASELINE(HttpStatus.BAD_REQUEST, "PROJECT_DOCUMENT_IN_CURRENT_BASELINE", "현재 기준선에 포함된 문서는 삭제할 수 없습니다. 기준선에서 먼저 빼 주세요.", false),
+    DOCUMENT_SUBTYPE_MISMATCH(HttpStatus.BAD_REQUEST, "PROJECT_DOCUMENT_SUBTYPE_MISMATCH", "세부 유형과 문서 유형이 맞지 않습니다.", false),
+    BASELINE_DOCUMENT_EXTRACTION_FAILED(HttpStatus.BAD_REQUEST, "PROJECT_BASELINE_DOCUMENT_EXTRACTION_FAILED", "내용 추출에 실패한 문서는 기준선에 넣을 수 없습니다. 다시 색인하거나 새 버전을 등록해 주세요.", false),
+    BASELINE_ROLE_NOT_ALLOWED(HttpStatus.BAD_REQUEST, "PROJECT_BASELINE_ROLE_NOT_ALLOWED", "회의·보고·참고 문서는 참고용으로만 기준선에 넣을 수 있습니다.", false),
     // 청크
     CHUNK_POSITION_INVALID(HttpStatus.BAD_REQUEST, "PROJECT_CHUNK_POSITION_INVALID", "끝 위치는 시작 위치와 같거나 뒤여야 합니다.", false),
 
+    // 문서 검토 (#127)
+    DOCUMENT_REVIEW_NOT_FOUND(HttpStatus.BAD_REQUEST, "PROJECT_DOCUMENT_REVIEW_NOT_FOUND", "문서 검토를 찾을 수 없습니다.", false),
+    DOCUMENT_REVIEW_TARGET_INVALID(HttpStatus.BAD_REQUEST, "PROJECT_DOCUMENT_REVIEW_TARGET_INVALID", "검토할 문서 버전을 1개 이상, 중복 없이 골라 주세요.", false),
+    DOCUMENT_REVIEW_LIMIT_EXCEEDED(HttpStatus.BAD_REQUEST, "PROJECT_DOCUMENT_REVIEW_LIMIT_EXCEEDED", "한 번에 문서 10개, 200쪽까지 검토할 수 있습니다.", false),
+    DOCUMENT_REVIEW_ALREADY_RUNNING(HttpStatus.BAD_REQUEST, "PROJECT_DOCUMENT_REVIEW_ALREADY_RUNNING", "같은 문서 조합의 검토가 이미 진행 중입니다.", true),
+    DOCUMENT_REVIEW_NOT_PROCESSED(HttpStatus.BAD_REQUEST, "PROJECT_DOCUMENT_REVIEW_NOT_PROCESSED", "색인이 끝나지 않은 문서 버전이 있습니다.", true),
+    DOCUMENT_REVIEW_FINDING_NOT_FOUND(HttpStatus.BAD_REQUEST, "PROJECT_DOCUMENT_REVIEW_FINDING_NOT_FOUND", "문제 후보를 찾을 수 없습니다.", false),
+
     // 색인
+    PROCESSING_NOT_STOPPABLE(HttpStatus.BAD_REQUEST, "PROJECT_PROCESSING_NOT_STOPPABLE", "추출 대기 중인 문서만 중단할 수 있습니다.", false),
     PROCESSING_NOT_RETRYABLE(HttpStatus.BAD_REQUEST, "PROJECT_PROCESSING_NOT_RETRYABLE", "재시도할 수 없는 색인 상태입니다.", false),
     INGEST_MANIFEST_INVALID(HttpStatus.BAD_REQUEST, "PROJECT_INGEST_MANIFEST_INVALID", "색인 결과 파일(manifest)이 올바르지 않습니다.", false),
     INGEST_MANIFEST_UNAVAILABLE(HttpStatus.SERVICE_UNAVAILABLE, "PROJECT_INGEST_MANIFEST_UNAVAILABLE", "색인 결과 파일(manifest)을 읽지 못했습니다. 잠시 후 다시 보내 주세요.", true);

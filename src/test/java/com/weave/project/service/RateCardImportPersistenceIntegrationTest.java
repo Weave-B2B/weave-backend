@@ -22,6 +22,7 @@ import com.weave.global.exception.BusinessException;
 import com.weave.global.storage.ObjectStorage;
 import com.weave.global.storage.S3Properties;
 import com.weave.global.util.BusinessTime;
+import com.weave.project.dto.RateCardCreateRequest;
 import com.weave.project.dto.RateCardImportDtos.ConfirmRequest;
 import com.weave.project.dto.RateCardImportDtos.PreviewRequest;
 import com.weave.project.entity.Document;
@@ -29,11 +30,13 @@ import com.weave.project.entity.DocumentVersion;
 import com.weave.project.entity.FileObject;
 import com.weave.project.entity.JobRole;
 import com.weave.project.entity.Project;
+import com.weave.project.entity.RateCardImportHistory;
 import com.weave.project.entity.enums.ContractType;
 import com.weave.project.entity.enums.DocumentApprovalStatus;
 import com.weave.project.entity.enums.DocumentType;
 import com.weave.project.entity.enums.FilePurpose;
 import com.weave.project.entity.enums.JobRoleCode;
+import com.weave.project.dto.RateGrade;
 import com.weave.project.exception.ProjectErrorCode;
 import com.weave.project.facade.ProjectFacade;
 import com.weave.project.repository.DocumentRepository;
@@ -128,6 +131,7 @@ class RateCardImportPersistenceIntegrationTest {
     @Autowired private RateCardImportHistoryRepository importHistoryRepository;
     @Autowired private RunInputRepository runInputRepository;
     @Autowired private RateCardImportService importService;
+    @Autowired private RateCardService rateCardService;
     @Autowired private ProjectFacade projectFacade;
     @Autowired private EstimateCalculationService calculationService;
     @Autowired private RunStateService runStateService;
@@ -198,6 +202,85 @@ class RateCardImportPersistenceIntegrationTest {
             }
         }
         return out.toByteArray();
+    }
+
+    @Test
+    void importsAndPersistsTwoGradesOfTheSameRoleAndPricesEach() throws IOException {
+        String sheet = "xl/worksheets/sheet6.xml";
+        byte[] withJunior = replaceInEntry(exampleBytes(), sheet, "<x:c r=\"E12\" s=\"111\" />",
+                """
+                <x:c r="E12" t="str"><x:v>초급 · 백엔드</x:v></x:c>""");
+        byte[] gradedWorkbook = replaceInEntry(withJunior, sheet,
+                """
+                <x:row r="14"><x:c r="A14" s="106" /><x:c r="B14" s="106" /><x:c r="C14" s="106" /><x:c r="D14" s="106" /><x:c r="E14" s="106" /></x:row>""",
+                """
+                <x:row r="14"><x:c r="A14" t="str"><x:v>BE</x:v></x:c>
+                <x:c r="C14" t="n"><x:v>800000</x:v></x:c>
+                <x:c r="D14" t="n"><x:v>1100000</x:v></x:c>
+                <x:c r="E14" t="str"><x:v>시니어 · 백엔드</x:v></x:c></x:row>""");
+        var document = storeWorkbook(gradedWorkbook, "graded-rates.xlsx", 1);
+        var preview = importService.preview(project.getProjectId(), admin, new PreviewRequest(document.getDocumentVersionId()));
+        assertThat(preview.status()).isEqualTo("READY");
+        var confirmed = importService.confirm(project.getProjectId(), admin,
+                new ConfirmRequest(document.getDocumentVersionId(), preview.sourceSha256(),
+                        preview.normalizedInputHash(), null, "graded-rates", false));
+        var repeated = importService.preview(project.getProjectId(), admin, new PreviewRequest(document.getDocumentVersionId()));
+        assertThat(repeated.matchingRateCardVersionId()).isEqualTo(confirmed.rateCardVersionId());
+        assertThat(repeated.status()).isEqualTo("UNCHANGED");
+
+        var rates = projectFacade.findRateCardById(project.getProjectId(), confirmed.rateCardVersionId()).orElseThrow()
+                .roleRates().stream().filter(r -> r.jobRoleCode() == JobRoleCode.BE).toList();
+        assertThat(rates).extracting(rate -> rate.grade()).containsExactly(RateGrade.JUNIOR, RateGrade.SENIOR);
+        var calculated = calculationService.calculate(new CalculationRequest(
+                confirmed.rateCardVersionId().toString(), project.getProjectId().toString(), List.of(
+                new LineInput("j", "BE", BigDecimal.ONE, null, null, true, rates.getFirst().roleRateId().toString()),
+                new LineInput("s", "BE", BigDecimal.ONE, null, null, true, rates.getLast().roleRateId().toString())),
+                new AdjustmentsInput("CONFIRMED_NONE", null, null, null), null));
+        assertThat(calculated.pricing().laborPrice()).isEqualTo(1_800_000L);
+        assertThat(calculated.pricing().laborCost()).isEqualTo(1_300_000L);
+    }
+
+    @Test
+    void backfillsGradesOnlyForTheOriginallyRegisteredSourceWithoutChangingRateIds() throws IOException {
+        byte[] workbook = replaceInEntry(exampleBytes(), "xl/worksheets/sheet6.xml", "<x:c r=\"E12\" s=\"111\" />",
+                """
+                <x:c r="E12" t="str"><x:v>전원 초급 · 백엔드</x:v></x:c>""");
+        var document = storeWorkbook(workbook, "previously-registered.xlsx", 1);
+        var parsed = WorkbookRateCardParser.parse(workbook);
+        var companyRoles = jobRoleRepository.findByCompanyId(companyId);
+        var legacy = rateCardService.create(project.getProjectId(), admin,
+                new RateCardCreateRequest(parsed.rateEffectiveDate(), parsed.hoursPerMd(), parsed.rateCurrency(),
+                        parsed.roleRates().stream().map(rate -> new RateCardCreateRequest.RoleRateRequest(
+                                companyRoles.stream()
+                                        .filter(role -> role.getJobRoleCode() == rate.jobRoleCode()).findFirst()
+                                        .orElseThrow().getJobRoleId(), rate.internalRate(), rate.sellingRate())).toList()));
+        String sha = WorkbookRateCardParser.sha256Hex(workbook);
+        importHistoryRepository.saveAndFlush(RateCardImportHistory.create(
+                project.getProjectId(), companyId, document.getDocumentVersionId(), sha, sha,
+                legacy.rateCardVersionId(), "legacy-original", RateCardImportHistory.STATUS_REGISTERED, admin.companyMemberId()));
+        var before = projectFacade.findCurrentRateCard(project.getProjectId()).orElseThrow();
+        var oldCalculation = calculationService.calculate(new CalculationRequest(
+                legacy.rateCardVersionId().toString(), project.getProjectId().toString(),
+                List.of(new LineInput("legacy", "BE", BigDecimal.ONE, null, null)),
+                new AdjustmentsInput("CONFIRMED_NONE", null, null, null), null));
+        var pricing = (ObjectNode) objectMapper.valueToTree(oldCalculation.pricing());
+        oldCalculation.snapshot().forEach((key, value) -> pricing.set(key, objectMapper.valueToTree(value)));
+        assertThat(pricing.at("/inputs/request/lines/0/role_rate_id").isMissingNode()).isTrue();
+        var preview = importService.preview(project.getProjectId(), admin, new PreviewRequest(document.getDocumentVersionId()));
+        var confirmation = importService.confirm(project.getProjectId(), admin,
+                new ConfirmRequest(document.getDocumentVersionId(), preview.sourceSha256(),
+                        preview.normalizedInputHash(), legacy.rateCardVersionId(), "refresh-grades", false));
+        assertThat(confirmation.rateCardVersionId()).isEqualTo(legacy.rateCardVersionId());
+        var after = projectFacade.findCurrentRateCard(project.getProjectId()).orElseThrow();
+        assertThat(after.roleRates()).extracting(rate -> rate.roleRateId())
+                .containsExactlyElementsOf(before.roleRates().stream().map(rate -> rate.roleRateId()).toList());
+        assertThat(after.roleRates()).extracting(rate -> List.of(rate.internalRate(), rate.sellingRate()))
+                .containsExactlyElementsOf(before.roleRates().stream()
+                        .map(rate -> List.of(rate.internalRate(), rate.sellingRate())).toList());
+        assertThat(after.roleRates()).filteredOn(rate -> rate.jobRoleCode() == JobRoleCode.BE)
+                .extracting(rate -> rate.grade()).containsExactly(RateGrade.JUNIOR);
+        assertThat(calculationService.restore(pricing, project.getProjectId()).pricing().laborPrice())
+                .isEqualTo(oldCalculation.pricing().laborPrice());
     }
 
     @Test

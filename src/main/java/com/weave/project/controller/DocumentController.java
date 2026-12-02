@@ -19,6 +19,7 @@ import jakarta.validation.Valid;
 import lombok.RequiredArgsConstructor;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
+import org.springframework.web.bind.annotation.DeleteMapping;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PatchMapping;
 import org.springframework.web.bind.annotation.PathVariable;
@@ -70,6 +71,13 @@ public class DocumentController {
         return documentService.checkName(projectId, member, documentTitle);
     }
 
+    /** 문서 삭제 (소프트 삭제). 현재 기준선에 포함된 문서는 거절 */
+    @DeleteMapping("/{documentId}")
+    @ResponseStatus(HttpStatus.NO_CONTENT)
+    public void delete(@PathVariable UUID projectId, @PathVariable UUID documentId, CurrentMember member) {
+        documentService.delete(projectId, documentId, member);
+    }
+
     /** A-13 새 버전 등록 */
     @PostMapping("/{documentId}/versions")
     @ResponseStatus(HttpStatus.CREATED)
@@ -101,6 +109,13 @@ public class DocumentController {
     public ProcessingStatusResponse getProcessing(@PathVariable UUID projectId, @PathVariable UUID documentId,
                                                   @PathVariable UUID documentVersionId, CurrentMember member) {
         return processingService.getStatus(projectId, documentId, documentVersionId, member);
+    }
+
+    /** 색인 중단 — 추출 대기 중일 때만. 다시 색인할 수 있는 실패(STOPPED)가 된다 */
+    @PostMapping("/{documentId}/versions/{documentVersionId}/processing/stop")
+    public ProcessingStatusResponse stopProcessing(@PathVariable UUID projectId, @PathVariable UUID documentId,
+                                                   @PathVariable UUID documentVersionId, CurrentMember member) {
+        return processingService.stop(projectId, documentId, documentVersionId, member);
     }
 
     /** A-21 색인 재시도 */

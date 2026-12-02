@@ -25,6 +25,8 @@ import com.weave.estimate.dto.EstimateDtos.EstimateLineResponse;
 import com.weave.global.exception.BusinessException;
 import com.weave.global.exception.GlobalErrorCode;
 import com.weave.project.dto.RateCardResponse;
+import com.weave.project.dto.RateCardResponse.RoleRateResponse;
+import com.weave.project.dto.RateGrade;
 import com.weave.estimate.exception.EstimateErrorCode;
 import com.weave.project.facade.ProjectFacade;
 import java.math.BigDecimal;
@@ -82,11 +84,43 @@ public class EstimateCalculationService {
         if (request.lines().stream().anyMatch(l -> l == null || l.sellRate() != null || l.costRate() != null)) {
             throw invalid("외부 계산 요청에는 행 단가를 지정할 수 없습니다.");
         }
+        boolean includeRateIds = usesRateIds(card, request.lines());
+        RateCardInput rateCard = snapshotRateCard(card, includeRateIds);
+        var lines = request.lines().stream().map(line -> resolveLineRate(card, line, includeRateIds)).toList();
+        return run(rateCard, lines, request.adjustments(), request.previous(), policy(),
+                request.projectId(), LocalDate.now(clock.withZone(ZONE)).toString());
+    }
+
+    private static boolean usesRateIds(RateCardResponse card, List<LineInput> lines) {
+        return card.roleRates().stream().anyMatch(rate -> rate.grade() != RateGrade.UNSPECIFIED)
+                || lines.stream().anyMatch(line -> line.roleRateId() != null);
+    }
+
+    private static RateCardInput snapshotRateCard(RateCardResponse card, boolean includeRateIds) {
+        Map<String, List<RoleRateResponse>> byRole = card.roleRates().stream().collect(
+                java.util.stream.Collectors.groupingBy(rate -> rate.jobRoleCode().name()));
         Map<String, RateInput> rates = new LinkedHashMap<>();
-        card.roleRates().forEach(rate -> rates.put(rate.jobRoleCode().name(),
-                new RateInput(rate.internalRate(), rate.sellingRate())));
-        return run(new RateCardInput(rateCardId.toString(), card.hoursPerMd(), rates), request.lines(),
-                request.adjustments(), request.previous(), policy(), request.projectId(), LocalDate.now(clock.withZone(ZONE)).toString());
+        byRole.forEach((role, matches) -> {
+            if (matches.size() == 1) {
+                var rate = matches.getFirst();
+                rates.put(role, new RateInput(rate.internalRate(), rate.sellingRate()));
+            }
+            if (includeRateIds) {
+                matches.forEach(rate -> rates.put(rate.roleRateId().toString(),
+                        new RateInput(rate.internalRate(), rate.sellingRate())));
+            }
+        });
+        return new RateCardInput(card.rateCardVersionId().toString(), card.hoursPerMd(), rates);
+    }
+
+    private static LineInput resolveLineRate(RateCardResponse card, LineInput line, boolean includeRateIds) {
+        if (line.role() == null) throw invalid("lines require role and md");
+        var matches = card.roleRates().stream().filter(rate -> rate.jobRoleCode().name().equals(line.role())).toList();
+        if (matches.isEmpty() && line.roleRateId() == null) return line; // 기존 계산기의 누락 단가 응답 유지
+        UUID rateId = line.roleRateId() == null ? null : uuid(line.roleRateId(), "role_rate_id");
+        var selected = EstimateRateSelection.select(matches, rateId, null, line.role());
+        return new LineInput(line.key(), line.role(), line.md(), line.sellRate(), line.costRate(), line.billable(),
+                includeRateIds ? selected.roleRateId().toString() : null);
     }
 
     /** 항목별 인건비도 공식 계산기를 재사용한다. 경비·할인·VAT는 요청 전체 계산에서만 적용한다. */
@@ -130,7 +164,7 @@ public class EstimateCalculationService {
         for (EstimateLineResponse line : lines) {
             if (line.jobRoleCode() == null) throw invalid("직군이 없는 산정 라인은 계산할 수 없습니다.");
             inputs.add(new LineInput(line.estimateLineId().toString(), line.jobRoleCode(), line.estimatedMd(),
-                    line.sellingRateSnapshot(), line.internalRateSnapshot()));
+                    line.sellingRateSnapshot(), line.internalRateSnapshot(), line.billable()));
         }
         // hoursPerMd가 null이면 계산기 기본값(8시간)을 쓴다.
         return run(new RateCardInput(null, hoursPerMd, Map.of()), inputs, null, previous, policy(), null, LocalDate.now(clock.withZone(ZONE)).toString());
@@ -147,8 +181,10 @@ public class EstimateCalculationService {
         try {
             JsonNode inputs = captured.path("inputs");
             var old = JSON.treeToValue(inputs.path("request"), PricingRequest.class);
+            boolean useRateIds = old.lines().stream().anyMatch(line -> line.roleRateId() != null);
             var rows = lines.stream().map(l -> new LineInput(l.estimateLineId().toString(), l.jobRoleCode(),
-                    l.estimatedMd(), l.sellingRateSnapshot(), l.internalRateSnapshot())).toList();
+                    l.estimatedMd(), l.sellingRateSnapshot(), l.internalRateSnapshot(), l.billable(),
+                    useRateIds && l.roleRateId() != null ? l.roleRateId().toString() : null)).toList();
             return run(old.rateCard(), rows, adjustments != null ? adjustments : old.adjustments(), previous,
                     refreshPolicy ? policy() : old.policy(), inputs.path("project_id").asText(null), inputs.path("as_of").asText(),
                     refreshPolicy ? new CalendarInput(properties.dailyEffectiveHours(),null,null) : JSON.treeToValue(inputs.path("calendar"), CalendarInput.class));
@@ -165,20 +201,28 @@ public class EstimateCalculationService {
                 throw invalid("계산 입력 스냅샷이 없거나 일치하지 않습니다.");
             }
             PricingRequest request = JSON.treeToValue(inputs.path("request"), PricingRequest.class);
-            if (request.rateCard() == null || request.lines() == null || request.lines().stream().anyMatch(java.util.Objects::isNull)) {
+            if (request.rateCard() == null || request.rateCard().rates() == null
+                    || request.lines() == null || request.lines().stream().anyMatch(java.util.Objects::isNull)) {
                 throw invalid("계산 스냅샷의 단가표·항목이 없습니다.");
             }
             UUID cardId = uuid(request.rateCard().id(), "rate_card_id");
             var card = projectFacade.findRateCardById(projectId, cardId)
                     .orElseThrow(() -> new BusinessException(EstimateErrorCode.RATE_CARD_NOT_FOUND));
-            var rates = new LinkedHashMap<String, RateInput>();
-            card.roleRates().forEach(r -> rates.put(r.jobRoleCode().name(), new RateInput(r.internalRate(), r.sellingRate())));
-            if (!CalculationFingerprint.hash(new RateCardInput(cardId.toString(), card.hoursPerMd(), rates))
-                    .equals(CalculationFingerprint.hash(request.rateCard()))) throw invalid("단가표 스냅샷이 일치하지 않습니다.");
+            // 등급 메타데이터가 보완되기 전에 저장한 계산도 당시 스냅샷 형식으로 검증한다.
+            boolean includeRateIds = request.lines().stream().anyMatch(line -> line.roleRateId() != null)
+                    || card.roleRates().stream().anyMatch(rate ->
+                            request.rateCard().rates().containsKey(rate.roleRateId().toString()));
+            RateCardInput expectedCard = snapshotRateCard(card, includeRateIds);
+            if (!CalculationFingerprint.hash(expectedCard).equals(CalculationFingerprint.hash(request.rateCard()))) {
+                throw invalid("단가표 스냅샷이 일치하지 않습니다.");
+            }
             for (var line : request.lines()) {
-                RateInput rate = rates.get(line.role());
+                var resolved = resolveLineRate(card, line, includeRateIds);
+                var rate = expectedCard.rates().get(resolved.roleRateId() == null ? line.role() : resolved.roleRateId());
                 if (rate != null && ((line.sellRate()!=null && line.sellRate().compareTo(rate.price())!=0)
-                        || (line.costRate()!=null && line.costRate().compareTo(rate.cost())!=0))) throw invalid("행 단가가 단가표와 다릅니다.");
+                        || (line.costRate()!=null && line.costRate().compareTo(rate.cost())!=0))) {
+                    throw invalid("행 단가가 단가표와 다릅니다.");
+                }
             }
             var response = run(request.rateCard(), request.lines(), request.adjustments(), request.previous(),
                     request.policy(), projectId.toString(), inputs.path("as_of").asText(), JSON.treeToValue(inputs.path("calendar"),CalendarInput.class));
@@ -193,12 +237,17 @@ public class EstimateCalculationService {
     }
 
     public void assertCurrent(JsonNode pricing) {
+        assertSnapshotCurrent(pricing);
+        if (requireConfirmedPolicy() && pricing.path("provisional").asBoolean(true)) {
+            throw invalid("계산 정책과 경비를 확정한 후 승인해주세요.");
+        }
+    }
+
+    /** 미리보기는 잠정 견적을 허용하되, 정책·단가표가 바뀐 스냅샷은 거절한다. */
+    public void assertSnapshotCurrent(JsonNode pricing) {
         if (pricing == null || !pricing.isObject()
                 || !CalculationFingerprint.hash(policy()).equals(pricing.path("policy_hash").asText())) {
             throw invalid("계산 정책이 변경되었습니다. 재계산 후 문서를 다시 생성해주세요.");
-        }
-        if (requireConfirmedPolicy() && pricing.path("provisional").asBoolean(true)) {
-            throw invalid("계산 정책과 경비를 확정한 후 승인해주세요.");
         }
         String projectIdText = pricing.path("inputs").path("project_id").asText("");
         String usedRateCardId = pricing.path("rate_card_id").asText("");

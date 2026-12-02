@@ -26,6 +26,8 @@ import org.springframework.security.oauth2.jwt.JwtDecoder;
 import org.springframework.security.oauth2.jwt.JwtValidators;
 import org.springframework.security.oauth2.jwt.NimbusJwtDecoder;
 import org.springframework.security.oauth2.jose.jws.MacAlgorithm;
+import org.springframework.security.oauth2.server.resource.web.BearerTokenResolver;
+import org.springframework.security.oauth2.server.resource.web.DefaultBearerTokenResolver;
 import org.springframework.security.web.SecurityFilterChain;
 import org.springframework.security.crypto.bcrypt.BCryptPasswordEncoder;
 import org.springframework.security.crypto.password.PasswordEncoder;
@@ -36,6 +38,10 @@ import org.springframework.web.servlet.config.annotation.WebMvcConfigurer;
 
 @Configuration
 public class JwtSecurityConfiguration implements WebMvcConfigurer {
+
+    // Pub/Sub push는 Google OIDC 토큰을 Bearer로 보낸다. 앱 JWT 필터가 읽으면 401로 끝나므로 건너뛰고,
+    // 검증은 PubSubTokenVerifier가 맡는다 (#122)
+    static final String GMAIL_WEBHOOK_PATH = "/api/v1/mail/gmail/webhook";
 
     @Bean
     SecurityFilterChain securityFilterChain(HttpSecurity http,
@@ -55,10 +61,17 @@ public class JwtSecurityConfiguration implements WebMvcConfigurer {
                         .requestMatchers(HttpMethod.POST, "/api/v1/companies").authenticated()
                         .requestMatchers("/api/v1/users/me/**").authenticated()
                         .requestMatchers("/api/v1/users/me", "/api/v1/companies/*/members", "/api/v1/companies/*/audit-events/**",
-                                "/api/v1/projects/*/members/**", "/api/v1/roles/*/permissions").authenticated()
+                                "/api/v1/projects/*/members/**", "/api/v1/roles/*/permissions", "/api/v1/ai-analyses/**").authenticated()
                         .anyRequest().permitAll())
-                .oauth2ResourceServer(oauth -> oauth.jwt(Customizer.withDefaults()));
+                .oauth2ResourceServer(oauth -> oauth
+                        .bearerTokenResolver(bearerTokenResolver())
+                        .jwt(Customizer.withDefaults()));
         return http.build();
+    }
+
+    private static BearerTokenResolver bearerTokenResolver() {
+        DefaultBearerTokenResolver delegate = new DefaultBearerTokenResolver();
+        return request -> GMAIL_WEBHOOK_PATH.equals(request.getRequestURI()) ? null : delegate.resolve(request);
     }
 
     @Bean

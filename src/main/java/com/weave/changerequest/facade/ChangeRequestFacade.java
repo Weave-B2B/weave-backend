@@ -49,6 +49,9 @@ import java.util.UUID;
 @Transactional(readOnly = true)
 public class ChangeRequestFacade {
 
+    @jakarta.persistence.PersistenceContext
+    private jakarta.persistence.EntityManager entityManager;
+
     private static final List<String> CLOSED_STATUSES = List.of("CLOSED", "CANCELLED");
 
     private final ReviewVersionRepository reviewVersionRepository;
@@ -61,6 +64,12 @@ public class ChangeRequestFacade {
     // 항목 저장 서비스도 같은 이유로 호출 시 조회한다.
     private final ObjectProvider<RequestItemService> requestItemServiceProvider;
     private final ObjectProvider<ReviewQueryService> reviewQueryServiceProvider;
+    private final ObjectProvider<com.weave.changerequest.service.ChangeRequestQueryService> changeRequestQueryServiceProvider;
+    private final ObjectProvider<com.weave.changerequest.service.ReviewVersionService> reviewVersionServiceProvider;
+
+    public com.weave.changerequest.dto.ChangeRequestDetailResponse getDetailForMember(UUID projectId, UUID requestId, UUID actorId) {
+        return changeRequestQueryServiceProvider.getObject().getDetail(projectId, requestId, actorId);
+    }
 
     public Map<UUID, ChangeRequestCount> countChangeRequests(
             Collection<UUID> projectIds
@@ -177,6 +186,31 @@ public class ChangeRequestFacade {
         );
     }
 
+    /**
+     * 변경 요청에 검토 버전이 없으면 v1을 만든다. 이미 있으면 그대로 둔다.
+     * '요청 분석 및 근거'를 거치지 않고 AI 작업 화면에서 바로 오케스트레이션을 시작해도
+     * 최종 승인·항목 판단이 검토 버전에 연결되도록 한다. 생성 규칙(권한·기준선·감사 기록)은 기존 검토 버전 생성과 같다.
+     * 바깥 트랜잭션 없이 실행해, 동시에 생성된 경우의 충돌 예외가 호출한 쪽 트랜잭션을 되돌리지 않게 한다.
+     */
+    @Transactional(propagation = org.springframework.transaction.annotation.Propagation.NOT_SUPPORTED)
+    public void ensureCurrentReviewVersion(UUID projectId, UUID changeRequestId, UUID actorMemberId) {
+        requireId(changeRequestId);
+        var changeRequest = changeRequestRepository.findById(changeRequestId)
+                .orElseThrow(() -> new BusinessException(GlobalErrorCode.NOT_FOUND, "변경 요청을 찾을 수 없습니다."));
+        if (changeRequest.getReviewVersion() != null) {
+            return;
+        }
+        try {
+            reviewVersionServiceProvider.getObject().create(projectId, changeRequestId, actorMemberId,
+                    new com.weave.changerequest.dto.CreateReviewVersionRequest(null));
+        } catch (BusinessException e) {
+            // 동시에 다른 요청이 v1을 먼저 만들었으면 그 버전을 쓴다
+            if (e.getErrorCode() != com.weave.changerequest.exception.ChangeRequestErrorCode.REVIEW_VERSION_OUTDATED) {
+                throw e;
+            }
+        }
+    }
+
     public CurrentReviewItems getCurrentReviewItems(UUID changeRequestId) {
         requireId(changeRequestId);
 
@@ -216,6 +250,43 @@ public class ChangeRequestFacade {
                         review.getReviewVersionId()
                 ))
         );
+    }
+
+    /** 재분석이 필요한 요청이나 이전 검토 버전의 산정을 현재 결과로 사용하지 않는다. */
+    public boolean isCurrentEstimateReview(UUID changeRequestId, UUID reviewVersionId) {
+        requireId(changeRequestId);
+        requireId(reviewVersionId);
+        var request = changeRequestRepository.findById(changeRequestId)
+                .orElseThrow(() -> new BusinessException(GlobalErrorCode.NOT_FOUND, "변경 요청을 찾을 수 없습니다."));
+        return !Boolean.TRUE.equals(request.getNeedsReanalysis())
+                && !"NEEDS_REANALYSIS".equals(request.getProgressStatus())
+                && request.getReviewVersion() != null
+                && reviewVersionId.equals(request.getReviewVersion().getReviewVersionId());
+    }
+
+    /** 완료 결과 대조 중 항목·답변 수정과 같은 CR→검토 버전 순서로 잠근다. */
+    @Transactional
+    public ReviewDetailResponse lockCurrentReviewForAnalysis(UUID reviewVersionId) {
+        var context = getReviewContext(reviewVersionId);
+        var request = changeRequestRepository.findForReviewCreation(context.projectId(), context.changeRequestId())
+                .orElseThrow(() -> new BusinessException(GlobalErrorCode.NOT_FOUND));
+        entityManager.refresh(request, jakarta.persistence.LockModeType.PESSIMISTIC_WRITE);
+        var review = requireReview(reviewVersionId);
+        entityManager.refresh(review, jakarta.persistence.LockModeType.PESSIMISTIC_WRITE);
+        if (request.getReviewVersion() == null || !reviewVersionId.equals(request.getReviewVersion().getReviewVersionId())
+                || review.getFrozenAt() != null) return null;
+        return getReviewDetail(context.projectId(), context.changeRequestId(), reviewVersionId);
+    }
+
+    /** 호출자는 분석 원본과 현재 입력이 같음을 먼저 검증해야 한다. */
+    @Transactional
+    public boolean completeReanalysis(UUID reviewVersionId, long itemRevision, long questionRevision, UUID latestSourceId) {
+        var locked = lockCurrentReviewForAnalysis(reviewVersionId);
+        if (locked == null || locked.itemRevision() != itemRevision || locked.questionRevision() != questionRevision
+                || !Objects.equals(latestSourceId, getLatestSourceContext(locked.changeRequestId()).requestSourceId())) return false;
+        var request = changeRequestRepository.findById(locked.changeRequestId()).orElseThrow();
+        request.clearNeedsReanalysis();
+        return true;
     }
 
     /** 현재 유효 항목만 반환한다. */
@@ -350,6 +421,14 @@ public class ChangeRequestFacade {
     }
 
     /** 동결 전이고 DRAFT 상태인 검토 버전만 반환한다. 아니면 예외. */
+    /** 수정 가능한 초안 검토 버전이면 그 정보를, 확정·비초안이면 빈 값을 돌려준다(예외를 던지지 않는다). */
+    public java.util.Optional<DraftReviewContext> findDraftReview(UUID reviewVersionId) {
+        requireId(reviewVersionId);
+        return reviewVersionRepository.findById(reviewVersionId)
+                .filter(review -> review.getFrozenAt() == null && "DRAFT".equals(review.getReviewStatus()))
+                .map(review -> new DraftReviewContext(review.getReviewVersionId(), review.getItemRevision()));
+    }
+
     public DraftReviewContext requireDraftReview(UUID reviewVersionId) {
         requireId(reviewVersionId);
 

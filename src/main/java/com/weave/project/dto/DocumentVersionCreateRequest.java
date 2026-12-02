@@ -1,5 +1,6 @@
 package com.weave.project.dto;
 
+import jakarta.validation.constraints.Size;
 import com.weave.project.entity.enums.DocumentApprovalStatus;
 import jakarta.validation.Valid;
 import jakarta.validation.constraints.NotNull;
@@ -12,6 +13,12 @@ public record DocumentVersionCreateRequest(
         @NotNull UUID fileObjectId,
         DocumentApprovalStatus documentApprovalStatus,
         LocalDate documentEffectiveDate,
-        @Valid BaselineApplyRequest baselineApply
+        @Valid BaselineApplyRequest baselineApply,
+        /** 등록·변경 메모 (#126, 선택) */
+        @Size(max = 1000) String versionNote
 ) {
+    public DocumentVersionCreateRequest(UUID fileObjectId, DocumentApprovalStatus documentApprovalStatus,
+                                        LocalDate documentEffectiveDate, BaselineApplyRequest baselineApply) {
+        this(fileObjectId, documentApprovalStatus, documentEffectiveDate, baselineApply, null);
+    }
 }

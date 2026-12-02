@@ -66,6 +66,8 @@ class BaselineServiceTest {
                 "KRW", pm.companyMemberId());
         ReflectionTestUtils.setField(project, "projectId", UUID.randomUUID());
         when(accessChecker.getProjectAsPmForUpdate(project.getProjectId(), pm)).thenReturn(project);
+        when(accessChecker.getProjectForBaselineChange(org.mockito.ArgumentMatchers.eq(project.getProjectId()), any(CurrentMember.class),
+                org.mockito.ArgumentMatchers.anyBoolean())).thenReturn(project);
         when(documentVersionRepository.findLatestVersionNos(project)).thenReturn(List.of());
         when(baselineRepository.save(any(Baseline.class))).thenAnswer(invocation -> {
             Baseline saved = invocation.getArgument(0);
@@ -199,6 +201,97 @@ class BaselineServiceTest {
         return version;
     }
     @Test
+    void 확정_요청이면_판단_근거_버전은_승인되고_참고용은_그대로다() {
+        when(baselineRepository.findFirstByProjectAndBaselineStatus(project, BaselineStatus.ACTIVE)).thenReturn(Optional.empty());
+        DocumentVersion contract = version(document("계약서", DocumentType.CONTRACT), 1, DocumentApprovalStatus.DRAFT);
+        DocumentVersion quote = version(document("견적서", DocumentType.QUOTATION), 1, DocumentApprovalStatus.DRAFT);
+        when(documentVersionRepository.findAllInProject(anyList(), any(Project.class))).thenAnswer(invocation -> {
+            List<UUID> ids = invocation.getArgument(0);
+            return java.util.stream.Stream.of(contract, quote).filter(v -> ids.contains(v.getDocumentVersionId())).toList();
+        });
+
+        service.create(project.getProjectId(), pm, new BaselineCreateRequest(
+                List.of(new BaselineDocumentInput(contract.getDocumentVersionId(), JudgmentRole.BASELINE),
+                        new BaselineDocumentInput(quote.getDocumentVersionId(), JudgmentRole.REFERENCE)),
+                null, null, null, null, true));
+
+        assertEquals(DocumentApprovalStatus.APPROVED, contract.getDocumentApprovalStatus());
+        assertEquals(DocumentApprovalStatus.DRAFT, quote.getDocumentApprovalStatus());
+    }
+
+    @Test
+    void 확정_요청이_없으면_기존처럼_초안을_그대로_둔다() {
+        when(baselineRepository.findFirstByProjectAndBaselineStatus(project, BaselineStatus.ACTIVE)).thenReturn(Optional.empty());
+        DocumentVersion contract = version(document("계약서", DocumentType.CONTRACT), 1, DocumentApprovalStatus.DRAFT);
+        when(documentVersionRepository.findAllInProject(anyList(), any(Project.class))).thenReturn(List.of(contract));
+
+        service.create(project.getProjectId(), pm, new BaselineCreateRequest(
+                List.of(new BaselineDocumentInput(contract.getDocumentVersionId(), JudgmentRole.BASELINE)), null, null, null, null));
+
+        assertEquals(DocumentApprovalStatus.DRAFT, contract.getDocumentApprovalStatus());
+    }
+
+    @Test
+    void 확정_요청이면_회의록_참고자료는_판단_근거로_넣을_수_없다() {
+        DocumentVersion minutes = version(document("회의록", DocumentType.OTHER), 1, DocumentApprovalStatus.DRAFT);
+        when(documentVersionRepository.findAllInProject(anyList(), any(Project.class))).thenReturn(List.of(minutes));
+
+        BusinessException error = assertThrows(BusinessException.class, () -> service.create(project.getProjectId(), pm,
+                new BaselineCreateRequest(List.of(new BaselineDocumentInput(minutes.getDocumentVersionId(), JudgmentRole.BASELINE)),
+                        null, null, null, null, true)));
+
+        assertEquals(ProjectErrorCode.BASELINE_ROLE_NOT_ALLOWED, error.getErrorCode());
+        assertEquals(DocumentApprovalStatus.DRAFT, minutes.getDocumentApprovalStatus());
+        org.mockito.Mockito.verify(baselineRepository, org.mockito.Mockito.never()).save(any());
+    }
+
+    @Test
+    void 확정_요청으로_판단_근거로_바꾸면_그_버전을_승인한다() {
+        Baseline current = baseline(1);
+        when(baselineRepository.findFirstByProjectAndBaselineStatus(project, BaselineStatus.ACTIVE)).thenReturn(Optional.of(current));
+        when(baselineRepository.findMaxVersionNo(project)).thenReturn(1);
+        DocumentVersion spec = version(document("기능명세서", DocumentType.FUNCTIONAL_SPEC), 1, DocumentApprovalStatus.DRAFT);
+        when(baselineDocumentRepository.findWithVersionByBaseline(current))
+                .thenReturn(List.of(BaselineDocument.create(current, spec, JudgmentRole.REFERENCE)));
+        when(documentVersionRepository.findAllInProject(anyList(), any(Project.class))).thenReturn(List.of(spec));
+
+        service.changeDocumentRole(project.getProjectId(), current.getBaselineId(), spec.getDocumentVersionId(), pm,
+                JudgmentRole.BASELINE, null, true);
+
+        assertEquals(DocumentApprovalStatus.APPROVED, spec.getDocumentApprovalStatus());
+    }
+
+    @Test
+    void 확정_모드에서_참고용만_추가하면_멤버_권한으로_검사하고_승인하지_않는다() {
+        DocumentVersion minutes = addOne(DocumentType.OTHER, JudgmentRole.REFERENCE);
+        verify(accessChecker).getProjectForBaselineChange(project.getProjectId(), pm, false);
+        assertEquals(DocumentApprovalStatus.DRAFT, minutes.getDocumentApprovalStatus());
+    }
+
+    @Test
+    void 확정_모드에서_판단_근거를_추가하면_관리_권한으로_검사하고_승인한다() {
+        DocumentVersion spec = addOne(DocumentType.FUNCTIONAL_SPEC, JudgmentRole.BASELINE);
+        verify(accessChecker).getProjectForBaselineChange(project.getProjectId(), pm, true);
+        assertEquals(DocumentApprovalStatus.APPROVED, spec.getDocumentApprovalStatus());
+    }
+
+    private DocumentVersion addOne(DocumentType type, JudgmentRole role) {
+        Baseline current = baseline(1);
+        when(baselineRepository.findFirstByProjectAndBaselineStatus(project, BaselineStatus.ACTIVE)).thenReturn(Optional.of(current));
+        when(baselineRepository.findMaxVersionNo(project)).thenReturn(1);
+        DocumentVersion contract = version(document("계약서", DocumentType.CONTRACT), 1, DocumentApprovalStatus.APPROVED);
+        DocumentVersion added = version(document("추가 문서", type), 1, DocumentApprovalStatus.DRAFT);
+        when(baselineDocumentRepository.findWithVersionByBaseline(current)).thenReturn(List.of(BaselineDocument.create(current, contract)));
+        when(documentVersionRepository.findAllInProject(anyList(), any(Project.class))).thenAnswer(invocation -> {
+            List<UUID> ids = invocation.getArgument(0);
+            return java.util.stream.Stream.of(contract, added).filter(v -> ids.contains(v.getDocumentVersionId())).toList();
+        });
+        service.addDocuments(project.getProjectId(), current.getBaselineId(), pm,
+                List.of(new BaselineDocumentInput(added.getDocumentVersionId(), role)), null, null, true);
+        return added;
+    }
+
+    @Test
     void 일정엑셀은_참고문서_역할로도_계약기준선에_넣을_수_없다() {
         var v = version(document("일정", DocumentType.IMPACT_WORKBOOK), 1, DocumentApprovalStatus.APPROVED);
         when(documentVersionRepository.findAllInProject(anyList(), any(Project.class))).thenReturn(List.of(v));
@@ -207,4 +300,62 @@ class BaselineServiceTest {
         org.mockito.Mockito.verify(baselineRepository, org.mockito.Mockito.never()).save(any());
     }
 
+    // ===== #142 추출 실패 문서 =====
+    private DocumentVersion failed(Document document) {
+        DocumentVersion v = version(document, 1, DocumentApprovalStatus.DRAFT);
+        v.markProcessingFailed(com.weave.project.entity.enums.ProcessingFailedStage.EXTRACT, "EXTRACT_FAILED", "추출 실패", false, "v1");
+        return v;
+    }
+
+    private void inProject(DocumentVersion... versions) {
+        when(documentVersionRepository.findAllInProject(anyList(), any(Project.class))).thenAnswer(invocation -> {
+            List<UUID> ids = invocation.getArgument(0);
+            return java.util.Arrays.stream(versions).filter(v -> ids.contains(v.getDocumentVersionId())).toList();
+        });
+    }
+
+    @Test
+    void 추출에_실패한_문서는_새_기준선에_넣을_수_없다() {
+        when(baselineRepository.findFirstByProjectAndBaselineStatus(project, BaselineStatus.ACTIVE)).thenReturn(Optional.empty());
+        DocumentVersion contract = version(document("계약서", DocumentType.CONTRACT), 1, DocumentApprovalStatus.APPROVED);
+        DocumentVersion broken = failed(document("기능명세서", DocumentType.FUNCTIONAL_SPEC));
+        inProject(contract, broken);
+
+        BusinessException e = org.junit.jupiter.api.Assertions.assertThrows(BusinessException.class, () ->
+                service.create(project.getProjectId(), pm, new BaselineCreateRequest(
+                        List.of(new BaselineDocumentInput(contract.getDocumentVersionId(), JudgmentRole.BASELINE),
+                                new BaselineDocumentInput(broken.getDocumentVersionId(), JudgmentRole.BASELINE)),
+                        null, null, null, null, true)));
+        assertEquals(ProjectErrorCode.BASELINE_DOCUMENT_EXTRACTION_FAILED, e.getErrorCode());
+    }
+
+    @Test
+    void 추출에_실패한_문서는_현재_기준선에_추가할_수_없다() {
+        Baseline current = baseline(1);
+        when(baselineRepository.findFirstByProjectAndBaselineStatus(project, BaselineStatus.ACTIVE)).thenReturn(Optional.of(current));
+        DocumentVersion broken = failed(document("기능명세서", DocumentType.FUNCTIONAL_SPEC));
+        inProject(broken);
+
+        BusinessException e = org.junit.jupiter.api.Assertions.assertThrows(BusinessException.class, () ->
+                service.addDocuments(project.getProjectId(), current.getBaselineId(), pm,
+                        List.of(new BaselineDocumentInput(broken.getDocumentVersionId(), JudgmentRole.REFERENCE)), null, null, true));
+        assertEquals(ProjectErrorCode.BASELINE_DOCUMENT_EXTRACTION_FAILED, e.getErrorCode());
+    }
+
+    @Test
+    void 이미_기준선에_있던_실패_문서는_새_기준선으로_옮길_수_있다() {
+        Baseline current = baseline(1);
+        when(baselineRepository.findFirstByProjectAndBaselineStatus(project, BaselineStatus.ACTIVE)).thenReturn(Optional.of(current));
+        when(baselineRepository.findMaxVersionNo(project)).thenReturn(1);
+        DocumentVersion broken = failed(document("기능명세서", DocumentType.FUNCTIONAL_SPEC));
+        DocumentVersion contract = version(document("계약서", DocumentType.CONTRACT), 1, DocumentApprovalStatus.APPROVED);
+        when(baselineDocumentRepository.findWithVersionByBaseline(current)).thenReturn(List.of(BaselineDocument.create(current, broken)));
+        inProject(broken, contract);
+
+        BaselineCreateResponse created = service.create(project.getProjectId(), pm, new BaselineCreateRequest(
+                List.of(new BaselineDocumentInput(broken.getDocumentVersionId(), JudgmentRole.BASELINE),
+                        new BaselineDocumentInput(contract.getDocumentVersionId(), JudgmentRole.BASELINE)),
+                null, null, null, null));
+        assertEquals(2, created.baselineVersionNo());
+    }
 }

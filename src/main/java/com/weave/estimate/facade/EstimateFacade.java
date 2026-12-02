@@ -53,6 +53,11 @@ public class EstimateFacade {
         estimateService.assertCalculationApprovable(reviewVersionId);
     }
 
+    /** 승인 확정 여부와 별개로, 현재 정책·단가표에 유효한 공식 계산인지 확인한다. */
+    public boolean isCalculationCurrent(UUID reviewVersionId, JsonNode pricing) {
+        return estimateService.isCalculationCurrent(reviewVersionId, pricing);
+    }
+
     /** 저장된 산정 라인으로 만든 계산식 v1 스냅샷(금액·소요 영업일). 라인이 없으면 null. */
     public com.weave.estimate.dto.CalculationDtos.CalculationResponse calculateForReview(
             UUID reviewVersionId, UUID actorMemberId,
@@ -77,6 +82,10 @@ public class EstimateFacade {
 
     public void invalidateProposalApproval(UUID proposalId) {
         estimateService.invalidateProposalApproval(proposalId);
+    }
+
+    public InternalApprovalResponse getInternalApproval(UUID proposalVersionId, UUID actorMemberId) {
+        return estimateService.getInternalApproval(proposalVersionId, actorMemberId);
     }
 
     public InternalApprovalView requireApproved(UUID internalApprovalId, UUID proposalVersionId, String expectedContentHash) {

@@ -97,10 +97,22 @@ public class DocumentVersion {
     private UUID createdBy;
 
     /** 새 버전은 바로 색인 요청 상태(PENDING)로 만든다 */
+    /** 등록·변경 메모 (#126) */
+    @Column(name = "version_note", length = 1000)
+    private String versionNote;
+
     public static DocumentVersion create(Document document, FileObject fileObject, int documentVersionNo,
                                          DocumentApprovalStatus approvalStatus, LocalDate effectiveDate,
                                          UUID createdBy) {
+        return create(document, fileObject, documentVersionNo, approvalStatus, effectiveDate, null, createdBy);
+    }
+
+    /** versionNote: 등록·변경 메모 (#126, 선택) */
+    public static DocumentVersion create(Document document, FileObject fileObject, int documentVersionNo,
+                                         DocumentApprovalStatus approvalStatus, LocalDate effectiveDate,
+                                         String versionNote, UUID createdBy) {
         DocumentVersion version = new DocumentVersion();
+        version.versionNote = versionNote == null || versionNote.isBlank() ? null : versionNote.trim();
         version.document = document;
         version.fileObject = fileObject;
         version.documentVersionNo = documentVersionNo;
@@ -126,6 +138,22 @@ public class DocumentVersion {
 
     public boolean isRetryable() {
         return extractionStatus == ProcessingStatus.FAILED && Boolean.TRUE.equals(extractionRetryable);
+    }
+
+    /** 색인 중단 오류 코드 — 사용자가 대기 중인 색인을 중단했다 */
+    public static final String STOPPED_ERROR_CODE = "STOPPED";
+
+    public boolean isProcessingPending() {
+        return extractionStatus == ProcessingStatus.PENDING;
+    }
+
+    /**
+     * 대기 중인 색인을 중단한다 — 요청 ID를 새로 바꿔 이미 보낸 요청의 결과는 무시되게 하고,
+     * 다시 색인할 수 있는 실패(STOPPED)로 둔다. 이미 큐에 들어간 작업 자체는 AI 쪽에서 그대로 처리될 수 있다
+     */
+    public void stopProcessing() {
+        this.extractionRequestId = UUID.randomUUID();
+        markProcessingFailed(null, STOPPED_ERROR_CODE, "사용자가 색인을 중단했습니다.", true, null);
     }
 
     public void changeApprovalStatus(DocumentApprovalStatus approvalStatus) {

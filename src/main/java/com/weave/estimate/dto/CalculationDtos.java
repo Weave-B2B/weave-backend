@@ -1,6 +1,8 @@
 package com.weave.estimate.dto;
 
+import com.fasterxml.jackson.annotation.JsonAlias;
 import com.fasterxml.jackson.annotation.JsonIgnoreProperties;
+import com.fasterxml.jackson.annotation.JsonInclude;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.PropertyNamingStrategies;
 import com.fasterxml.jackson.databind.annotation.JsonNaming;
@@ -34,7 +36,15 @@ public final class CalculationDtos {
     /** sellRate·costRate가 있으면 단가표 대신 그 값(저장된 단가 스냅샷)을 쓴다. */
     @JsonNaming(PropertyNamingStrategies.SnakeCaseStrategy.class)
     @JsonIgnoreProperties(ignoreUnknown = true)
-    public record LineInput(String key, String role, BigDecimal md, BigDecimal sellRate, BigDecimal costRate) {
+    public record LineInput(String key, String role, BigDecimal md, BigDecimal sellRate, BigDecimal costRate, Boolean billable,
+                            @JsonAlias("roleRateId") @JsonInclude(JsonInclude.Include.NON_NULL) String roleRateId) {
+        public LineInput(String key, String role, BigDecimal md, BigDecimal sellRate, BigDecimal costRate, Boolean billable) {
+            this(key, role, md, sellRate, costRate, billable, null);
+        }
+
+        public LineInput(String key, String role, BigDecimal md, BigDecimal sellRate, BigDecimal costRate) {
+            this(key, role, md, sellRate, costRate, null);
+        }
     }
 
     @JsonNaming(PropertyNamingStrategies.SnakeCaseStrategy.class)
@@ -57,7 +67,10 @@ public final class CalculationDtos {
     @JsonNaming(PropertyNamingStrategies.SnakeCaseStrategy.class)
     @JsonIgnoreProperties(ignoreUnknown = true)
     public record AdjustmentsInput(String expensesState, List<ExpenseInput> expenses,
-                                   List<SeparateItemInput> separateItems, DiscountInput discount) {
+                                   List<SeparateItemInput> separateItems, DiscountInput discount, BigDecimal surchargeRatio, String vatMode) {
+        public AdjustmentsInput(String state, List<ExpenseInput> expenses, List<SeparateItemInput> items, DiscountInput discount) {
+            this(state, expenses, items, discount, null, null);
+        }
     }
 
     @JsonNaming(PropertyNamingStrategies.SnakeCaseStrategy.class)
@@ -101,7 +114,7 @@ public final class CalculationDtos {
             long laborPrice, long laborCost, long expenseCost, long expenseBillable, long separateAmount,
             long separateCost, Long directCost, long subtotal, long discountAmount, long discountedAmount,
             long contingencyAmount, long supplyAmount, String vatRatio, long vatAmount, long totalWithVat,
-            Long profit, String profitRatio, String markupRatio, String mdDelta, Long supplyDelta) {
+            Long profit, String profitRatio, String markupRatio, String mdDelta, Long supplyDelta, Long surchargeAmount) {
     }
 
     /** status: OK 또는 NEEDS_INPUT(단가 누락, pricing=null) */

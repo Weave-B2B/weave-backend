@@ -47,7 +47,9 @@ public enum CommonErrorCode implements ErrorCode {
     PROJECT_MEMBER_ACCESS_DENIED(HttpStatus.FORBIDDEN, "COMMON_PROJECT_MEMBER_ACCESS_DENIED", "프로젝트 구성원 조회 권한이 없습니다.", false),
     PROJECT_MEMBER_MANAGEMENT_FORBIDDEN(HttpStatus.FORBIDDEN, "COMMON_PROJECT_MEMBER_MANAGEMENT_FORBIDDEN", "프로젝트 구성원을 관리할 권한이 없습니다.", false),
     PROJECT_ROLE_INVALID(HttpStatus.BAD_REQUEST, "COMMON_PROJECT_ROLE_INVALID", "허용되지 않는 프로젝트 역할입니다.", false),
-    AUDIT_READ_FORBIDDEN(HttpStatus.FORBIDDEN, "COMMON_AUDIT_READ_FORBIDDEN", "감사 이력을 조회할 권한이 없습니다.", false);
+    AUDIT_READ_FORBIDDEN(HttpStatus.FORBIDDEN, "COMMON_AUDIT_READ_FORBIDDEN", "감사 이력을 조회할 권한이 없습니다.", false),
+    AI_ANALYSIS_NOT_FOUND(HttpStatus.NOT_FOUND, "COMMON_AI_ANALYSIS_NOT_FOUND", "AI 분석을 찾을 수 없습니다.", false),
+    AI_ANALYSIS_NOT_RETRYABLE(HttpStatus.CONFLICT, "COMMON_AI_ANALYSIS_NOT_RETRYABLE", "재시도할 수 없는 AI 분석입니다.", false);
 
     private final HttpStatus status;
     private final String code;
