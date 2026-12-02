@@ -466,6 +466,6 @@ class RunCoordinationServicePersistenceTest {
         assertThat(stored.getTitle()).isEqualTo("구매자 리뷰 추가");
         assertThat(stored.getSummary()).isEqualTo("처음 원문의 리뷰 추가 요청입니다.");
         assertThat(sourceRepository.findById(replyId).orElseThrow().getTitle()).isNull();
-        assertThat(sourceRepository.findTitles(List.of(cr.getChangeRequestId())).get(0).getTitle()).isEqualTo("구매자 리뷰 추가");
+        assertThat(sourceRepository.findListSources(List.of(cr.getChangeRequestId())).get(0).getTitle()).isEqualTo("구매자 리뷰 추가");
     }
 }
