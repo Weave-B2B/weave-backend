@@ -83,3 +83,11 @@ GCP 준비: OAuth 동의 화면에 `gmail.readonly` + 테스트 사용자, 리�
 - 만료(`invalid_grant`)는 `EXPIRED`, 사용자가 해제하면 `REVOKED`. 다른 구성원은 `REVOKED` 연결만 넘겨받을 수 있다
 - 재연결 주소에 기존 계정을 `login_hint`로 넣는다
 - 같은 Gmail을 재연결하면(직전 상태가 `REVOKED`가 아닐 때) 커밋 후 비동기로 `resync(마지막 동기화 이후 일수+1, 최대 30)`
+
+## Gmail 초안 작성 권한 (점진적 OAuth)
+
+- 기존 읽기 전용 인증 URL 및 메일 수집은 유지한다. 초안 기능에서만 `GET /api/v1/mail/gmail/compose/authorize-url`을 호출하여 응답의 `authorizeUrl`로 이동한다. 활성 연결에 한해 `gmail.readonly`와 `gmail.compose`를 함께 요청한다.
+- 기존 callback을 재사용한다. 서명된 state에 연결 ID를 포함해 인증 목적과 대상을 검증한다. 실제 부여된 두 권한, 기존 Gmail 주소, refresh token 갱신 응답의 두 권한 및 Gmail 프로필을 확인한 후에만 토큰을 교체한다. 거절·부분 동의·검증 실패 시 기존 DB 연결을 변경하지 않으며 기존 토큰을 revoke하지 않는다.
+- `GET /api/v1/mail/gmail/connection` 응답의 `canCompose`는 마지막으로 검증한 초안 권한과 연결·만료 상태를 나타낸다. V19의 `compose_granted` 기본값은 false. 일반 재연결에서는 보수적으로 false로 초기화하고 필요할 때 다시 추가 동의한다.
+- 추가 동의는 `last_history_id`, `last_synced_at`, watch 및 발신자 규칙을 유지한다. 다른 refresh token을 받았을 때만 발급 시각을 갱신한다. 수집/갱신/토큰 교체는 같은 연결 행의 잠금으로 직렬화한다.
+- GCP OAuth 동의 화면에 `gmail.compose` 추가 및 테스트 사용자/검증 상태를 확인해야 한다. 실제 Gmail 초안 생성·PDF 첨부·발송은 이번 변경에 포함하지 않는다. 후속 개발자는 `canCompose`를 확인하고 Gmail API의 권한 오류(403)와 토큰 만료를 별도로 처리한다.
